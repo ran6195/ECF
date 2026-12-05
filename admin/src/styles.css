@@ -223,17 +223,17 @@ code {
   gap: 8px;
   padding: 2px 0 12px;
 }
-.ed-brand-mini img {
-  width: 34px;
-  height: 34px;
-  display: block;
-}
 .ed-brand-mark {
   min-width: 0;
 }
-.ed-brandbox img {
+.ed-brand-mark img {
   width: 116px;
   height: auto;
+  display: block;
+}
+.ed-brand-mini img {
+  width: 34px;
+  height: 34px;
   display: block;
 }
 .ed-brandbox small {
@@ -405,7 +405,7 @@ code {
     padding: 0 0 10px;
     margin-bottom: 8px;
   }
-  .ed-brandbox img { width: 96px; }
+  .ed-brand-mark img { width: 96px; }
   .ed-brandbox small { margin-top: 0; }
   .ed-nav { flex-direction: row; flex-wrap: wrap; gap: 4px; }
   .ed-nav .ed-group { display: none; }
