@@ -7,6 +7,7 @@ const routes = [
   { path: '/forms/new', name: 'form-new', component: () => import('../views/FormBuilder.vue') },
   { path: '/forms/:id', name: 'form-edit', component: () => import('../views/FormBuilder.vue'), props: true },
   { path: '/forms/:id/submissions', name: 'submissions', component: () => import('../views/Submissions.vue'), props: true },
+  { path: '/api-keys', name: 'api-keys', component: () => import('../views/ApiKeys.vue') },
 ]
 
 const router = createRouter({

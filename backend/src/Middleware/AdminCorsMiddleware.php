@@ -32,8 +32,8 @@ final class AdminCorsMiddleware implements MiddlewareInterface
     {
         return $response
             ->withHeader('Access-Control-Allow-Origin', $origin !== '' ? $origin : '*')
-            ->withHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS')
-            ->withHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
+            ->withHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS')
+            ->withHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-API-Key, Idempotency-Key')
             ->withHeader('Access-Control-Max-Age', '86400')
             ->withHeader('Vary', 'Origin');
     }

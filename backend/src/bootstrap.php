@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use Dotenv\Dotenv;
+use Ecf\Controllers\ApiKeyController;
+use Ecf\Controllers\ApiV1Controller;
 use Ecf\Controllers\AuthController;
 use Ecf\Controllers\BrevoController;
 use Ecf\Controllers\EmbedController;
@@ -10,6 +12,7 @@ use Ecf\Controllers\FormController;
 use Ecf\Controllers\MailController;
 use Ecf\Controllers\SubmissionController;
 use Ecf\Middleware\AdminCorsMiddleware;
+use Ecf\Middleware\ApiKeyMiddleware;
 use Ecf\Middleware\AuthMiddleware;
 use Ecf\Middleware\CorsOriginMiddleware;
 use Ecf\Support\Database;
@@ -76,6 +79,38 @@ return (static function () {
     // Stato configurazione SMTP globale (per banner informativo nell'admin).
     $app->get('/api/mail/status', [MailController::class, 'status'])
         ->add(new AuthMiddleware())->add(new AdminCorsMiddleware());
+
+    // Gestione chiavi API (admin JWT) per l'interfaccia RESTful /api/v1/*.
+    $app->group('/api/api-keys', function ($group) {
+        $group->get('', [ApiKeyController::class, 'index']);
+        $group->post('', [ApiKeyController::class, 'store']);
+        $group->delete('/{id:[0-9]+}', [ApiKeyController::class, 'destroy']);
+    })->add(new AuthMiddleware())->add(new AdminCorsMiddleware());
+
+    // --- API RESTful v1 (machine-to-machine / agenti AI, protetta da API Key con scope) ---
+    $app->group('/api/v1', function ($group) {
+        // Discovery pubblica dello schema e della specifica OpenAPI 3.1.
+        $group->get('/schema', [ApiV1Controller::class, 'schema']);
+        $group->get('/openapi.json', [ApiV1Controller::class, 'openApi']);
+
+        // Form CRUD + dry-run preview + duplicazione + lettura submission.
+        $group->get('/forms', [ApiV1Controller::class, 'listForms'])
+            ->add(new ApiKeyMiddleware('forms:read'));
+        $group->post('/forms', [ApiV1Controller::class, 'createForm'])
+            ->add(new ApiKeyMiddleware('forms:write'));
+        $group->post('/forms/preview', [ApiV1Controller::class, 'previewForm'])
+            ->add(new ApiKeyMiddleware('forms:read'));
+        $group->get('/forms/{identifier}', [ApiV1Controller::class, 'getForm'])
+            ->add(new ApiKeyMiddleware('forms:read'));
+        $group->patch('/forms/{identifier}', [ApiV1Controller::class, 'patchForm'])
+            ->add(new ApiKeyMiddleware('forms:write'));
+        $group->delete('/forms/{identifier}', [ApiV1Controller::class, 'deleteForm'])
+            ->add(new ApiKeyMiddleware('forms:delete'));
+        $group->post('/forms/{identifier}/duplicate', [ApiV1Controller::class, 'duplicateForm'])
+            ->add(new ApiKeyMiddleware('forms:write'));
+        $group->get('/forms/{identifier}/submissions', [ApiV1Controller::class, 'listSubmissions'])
+            ->add(new ApiKeyMiddleware('submissions:read'));
+    })->add(new AdminCorsMiddleware());
 
     // Preflight OPTIONS per le rotte admin (non coperte dai metodi sopra).
     $app->options('/{routes:.+}', fn ($request, $response) => $response)

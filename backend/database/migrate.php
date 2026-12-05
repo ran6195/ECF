@@ -30,7 +30,7 @@ $fresh = in_array('--fresh', $argv ?? [], true);
 if ($fresh) {
     echo "Modalità --fresh: elimino le tabelle esistenti...\n";
     $schema->disableForeignKeyConstraints();
-    foreach (['brevo_attributes', 'submissions', 'form_fields', 'forms', 'users'] as $table) {
+    foreach (['api_idempotency_keys', 'api_keys', 'brevo_attributes', 'submissions', 'form_fields', 'forms', 'users'] as $table) {
         $schema->dropIfExists($table);
     }
     $schema->enableForeignKeyConstraints();
@@ -218,6 +218,42 @@ if (!$schema->hasTable('brevo_attributes')) {
         $t->foreign('form_id')->references('id')->on('forms')->onDelete('cascade');
     });
     echo "Creata tabella: brevo_attributes\n";
+}
+
+// --- api_keys ---
+// Chiavi API machine-to-machine (es. agenti AI, integrazioni esterne) per /api/v1/*.
+// Il token in chiaro è mostrato una sola volta alla creazione; qui si salva solo SHA-256.
+if (!$schema->hasTable('api_keys')) {
+    $schema->create('api_keys', function (Blueprint $t) {
+        $t->bigIncrements('id');
+        $t->string('name', 190);
+        $t->string('key_prefix', 20);
+        $t->char('key_hash', 64)->unique();
+        $t->json('scopes');
+        $t->timestamp('expires_at')->nullable();
+        $t->timestamp('last_used_at')->nullable();
+        $t->timestamp('revoked_at')->nullable();
+        $t->timestamps();
+    });
+    echo "Creata tabella: api_keys\n";
+}
+
+// --- api_idempotency_keys ---
+// Evita la creazione di form duplicati su retry di POST /api/v1/forms con Idempotency-Key.
+if (!$schema->hasTable('api_idempotency_keys')) {
+    $schema->create('api_idempotency_keys', function (Blueprint $t) {
+        $t->bigIncrements('id');
+        $t->unsignedBigInteger('api_key_id');
+        $t->string('idempotency_key', 128);
+        $t->char('request_hash', 64);
+        $t->unsignedBigInteger('form_id')->nullable();
+        $t->timestamp('created_at')->useCurrent();
+
+        $t->unique(['api_key_id', 'idempotency_key']);
+        $t->foreign('api_key_id')->references('id')->on('api_keys')->onDelete('cascade');
+        $t->foreign('form_id')->references('id')->on('forms')->onDelete('set null');
+    });
+    echo "Creata tabella: api_idempotency_keys\n";
 }
 
 echo "Migrazione completata.\n";

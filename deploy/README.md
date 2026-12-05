@@ -104,3 +104,5 @@ applicare **una volta** via phpMyAdmin, in ordine:
   `submissions.brevo_*` e la tabella `brevo_attributes`.
 - `2026-12-05-add-email-notifications.sql` — aggiunge `forms.notify_*`,
   `forms.autoresponder_*` e le colonne di esito invio su `submissions`.
+- `2026-12-05-add-api-v1-keys.sql` — aggiunge `api_keys` e `api_idempotency_keys`
+  per l'API RESTful v1 (`/api/v1/*`, chiavi API con scope e idempotenza).

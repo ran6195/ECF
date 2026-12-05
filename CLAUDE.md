@@ -48,10 +48,12 @@ L'anteprima dell'admin **non** riproduce il rendering: `FormPreview.vue` chiama 
 
 Le rotte stanno tutte in `backend/src/bootstrap.php`. Il dettaglio form viaggia come `{ ...form, fields[] }`: il `PUT` manda l'oggetto intero e `FormController::syncFields()` fa il diff (cancella prima i campi rimossi, così le loro `key` si liberano per il vincolo `UNIQUE(form_id, key)`).
 
+Per automazioni e agenti AI è esposta un'interfaccia RESTful dedicata sotto `/api/v1/*` (`ApiV1Controller`, `FormDefinitionService`, `ApiSchemaService`): autenticata via API Key con scope granulari (`ApiKeyMiddleware`, gestite dall'admin in `/api/api-keys`), con validazione **strict** (nessuno scarto silenzioso), `PATCH` parziale, `Idempotency-Key`, segreti sempre mascherati in lettura e discovery dinamica su `GET /api/v1/schema` e `GET /api/v1/openapi.json`.
+
 ## Modifiche che toccano più file
 
 **Aggiungere un tipo di campo** — vanno allineati tutti:
-1. `FormController::FIELD_TYPES`
+1. `FormDefinitionService::FIELD_TYPES` (riutilizzato da `FormController`) e `ApiSchemaService::schema()` (descrizione per `/api/v1/schema`)
 2. `FormRenderer::renderField()` (match sul tipo) e, se serve, `FormValidator::validateField()`
 3. `backend/database/migrate.php` — sia l'ENUM nella `create()` sia l'`ALTER TABLE ... MODIFY COLUMN type ENUM(...)` in coda, che tiene allineate le installazioni esistenti
 4. `deploy/export-sql.php` (ENUM nello schema esportato) + un nuovo file in `deploy/migrations/AAAA-MM-GG-*.sql` per i DB già popolati

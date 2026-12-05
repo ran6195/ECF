@@ -16,6 +16,7 @@ function doLogout() {
     <div class="brand">ECF · Admin</div>
     <nav>
       <router-link :to="{ name: 'forms' }">Form</router-link>
+      <router-link :to="{ name: 'api-keys' }">Chiavi API</router-link>
     </nav>
     <div class="flex">
       <span class="muted small">{{ user?.email }}</span>

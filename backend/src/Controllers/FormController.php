@@ -6,6 +6,7 @@ namespace Ecf\Controllers;
 
 use Ecf\Models\Form;
 use Ecf\Models\FormField;
+use Ecf\Services\FormDefinitionService;
 use Ecf\Services\FormRenderer;
 use Ecf\Support\FieldIcons;
 use Ecf\Support\GoogleFonts;
@@ -17,8 +18,8 @@ use Psr\Http\Message\ServerRequestInterface as Request;
 
 final class FormController
 {
-    private const FIELD_TYPES = ['text', 'email', 'textarea', 'number', 'select', 'radio', 'checkbox', 'date', 'hidden', 'privacy_consent', 'time_slot'];
-    private const STATUSES = ['draft', 'active', 'disabled'];
+    private const FIELD_TYPES = FormDefinitionService::FIELD_TYPES;
+    private const STATUSES = FormDefinitionService::STATUSES;
 
     /** GET /api/forms → lista con conteggio submission. */
     public function index(Request $request, Response7 $response): Response7

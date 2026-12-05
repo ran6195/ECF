@@ -47,6 +47,12 @@ final class FieldIcons
         return array_key_exists($name, self::PATHS);
     }
 
+    /** @return string[] Elenco ordinato di tutti i nomi icona ammessi. */
+    public static function names(): array
+    {
+        return array_keys(self::PATHS);
+    }
+
     /** Markup completo dell'<svg>, pronto da iniettare nell'HTML del form. Presuppone isValid(). */
     public static function svg(string $name): string
     {
