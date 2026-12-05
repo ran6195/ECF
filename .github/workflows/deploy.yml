@@ -23,7 +23,7 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
-          extensions: mbstring, pdo_mysql, zip, curl
+          extensions: mbstring, pdo_mysql, pdo_sqlite, zip, curl
           tools: composer:v2
 
       - name: Setup Node 20

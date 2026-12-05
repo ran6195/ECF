@@ -109,3 +109,5 @@ applicare **una volta** via phpMyAdmin, in ordine:
 - `2026-12-05-add-users-hierarchy.sql` — estende `users` con gerarchia a 4 ruoli
   (`super_admin`, `admin`, `editor`, `viewer`), `is_active`, `parent_id`, `token_version`
   (promuovendo gli account esistenti a `super_admin`) e crea `password_tokens`.
+- `2026-12-05-add-audit-logs.sql` — crea la tabella `audit_logs` per il Registro attività
+  (immutabile, visibile solo ai `super_admin`, conservazione 24 mesi).

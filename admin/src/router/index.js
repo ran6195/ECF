@@ -11,6 +11,7 @@ const routes = [
   { path: '/submissions', name: 'all-submissions', component: () => import('../views/AllSubmissions.vue'), meta: { capability: 'view_all_submissions' } },
   { path: '/users', name: 'users', component: () => import('../views/Users.vue'), meta: { capability: 'manage_users' } },
   { path: '/api-keys', name: 'api-keys', component: () => import('../views/ApiKeys.vue'), meta: { capability: 'manage_api_keys' } },
+  { path: '/audit-logs', name: 'audit-logs', component: () => import('../views/AuditLogs.vue'), meta: { capability: 'view_audit_logs' } },
   { path: '/profile', name: 'profile', component: () => import('../views/Profile.vue') },
 ]
 

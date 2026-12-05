@@ -29,7 +29,11 @@ async function submit() {
       forgotSent.value = res.message || 'Se l\'email è registrata, riceverai un link di recupero.'
       toast.success('Richiesta di recupero inviata.')
     } else {
-      const res = await api.post('/api/auth/login', { email: email.value, password: password.value })
+      const res = await api.post('/api/auth/login', {
+        email: email.value,
+        password: password.value,
+        remember: remember.value,
+      })
       setSession(res.data.token, res.data.user, remember.value)
       toast.success('Accesso effettuato.')
       router.push({ name: 'forms' })

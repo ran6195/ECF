@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ecf\Middleware;
 
 use Ecf\Models\ApiKey;
+use Ecf\Services\Auditor;
 use Ecf\Support\Response;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface as Request;
@@ -69,6 +70,8 @@ final class ApiKeyMiddleware implements MiddlewareInterface
             $apiKey->last_used_at = date('Y-m-d H:i:s', $now);
             $apiKey->save();
         }
+
+        Auditor::instance()->setApiKey($apiKey);
 
         return $handler->handle($request->withAttribute('api_key', $apiKey));
     }

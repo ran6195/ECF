@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Dotenv\Dotenv;
 use Ecf\Controllers\ApiKeyController;
 use Ecf\Controllers\ApiV1Controller;
+use Ecf\Controllers\AuditController;
 use Ecf\Controllers\AuthController;
 use Ecf\Controllers\BrevoController;
 use Ecf\Controllers\EmbedController;
@@ -14,6 +15,7 @@ use Ecf\Controllers\SubmissionController;
 use Ecf\Controllers\UserController;
 use Ecf\Middleware\AdminCorsMiddleware;
 use Ecf\Middleware\ApiKeyMiddleware;
+use Ecf\Middleware\AuditMiddleware;
 use Ecf\Middleware\AuthMiddleware;
 use Ecf\Middleware\CorsOriginMiddleware;
 use Ecf\Support\Database;
@@ -45,6 +47,9 @@ return (static function () {
     }
 
     // --- Middleware globali (l'ordine conta: l'ultimo aggiunto è il più esterno) ---
+    // Esecuzione in ingresso: Error → Routing → BodyParsing → Audit → middleware di rotta.
+    // Così AuditMiddleware riceve sia il pattern di rotta risolto sia il body JSON già parsato.
+    $app->add(new AuditMiddleware());
     $app->addBodyParsingMiddleware();
     $app->addRoutingMiddleware();
 
@@ -62,6 +67,7 @@ return (static function () {
         $group->map(['POST', 'OPTIONS'], '/login', [AuthController::class, 'login']);
         $group->map(['POST', 'OPTIONS'], '/forgot-password', [AuthController::class, 'forgotPassword']);
         $group->map(['POST', 'OPTIONS'], '/reset-password', [AuthController::class, 'resetPassword']);
+        $group->post('/logout', [AuthController::class, 'logout'])->add(new AuthMiddleware());
         $group->get('/me', [AuthController::class, 'me'])->add(new AuthMiddleware());
         $group->post('/change-password', [AuthController::class, 'changePassword'])->add(new AuthMiddleware());
     })->add(new AdminCorsMiddleware());
@@ -108,6 +114,14 @@ return (static function () {
         $group->post('', [ApiKeyController::class, 'store']);
         $group->delete('/{id:[0-9]+}', [ApiKeyController::class, 'destroy']);
     })->add(new AuthMiddleware('manage_api_keys'))->add(new AdminCorsMiddleware());
+
+    // Registro attività interno (riservato esclusivamente a super_admin).
+    $app->group('/api/audit-logs', function ($group) {
+        $group->get('', [AuditController::class, 'index']);
+        $group->get('/latest', [AuditController::class, 'latest']);
+        $group->get('/export', [AuditController::class, 'export']);
+        $group->post('/prune', [AuditController::class, 'prune']);
+    })->add(new AuthMiddleware('view_audit_logs'))->add(new AdminCorsMiddleware());
 
     // --- API RESTful v1 (machine-to-machine / agenti AI, protetta da API Key con scope) ---
     $app->group('/api/v1', function ($group) {

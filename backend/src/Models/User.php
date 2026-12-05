@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ecf\Models;
 
+use Ecf\Models\Concerns\Auditable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -23,6 +24,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  */
 class User extends Model
 {
+    use Auditable;
+
     public const ROLE_SUPER_ADMIN = 'super_admin';
     public const ROLE_ADMIN = 'admin';
     public const ROLE_EDITOR = 'editor';
@@ -191,6 +194,11 @@ class User extends Model
         return $this->isSuperAdmin();
     }
 
+    public function canViewAuditLogs(): bool
+    {
+        return $this->isSuperAdmin();
+    }
+
     public function hasCapability(string $capability): bool
     {
         return (bool) ($this->capabilities()[$capability] ?? false);
@@ -214,6 +222,7 @@ class User extends Model
             'view_secrets' => $this->canViewSecrets(),
             'manage_users' => $this->canManageUsers(),
             'manage_api_keys' => $this->canManageApiKeys(),
+            'view_audit_logs' => $this->canViewAuditLogs(),
         ];
     }
 
@@ -239,5 +248,21 @@ class User extends Model
         }
 
         return $data;
+    }
+
+    public function auditType(): string
+    {
+        return 'user';
+    }
+
+    public function auditLabel(): ?string
+    {
+        return $this->name ? "{$this->name} ({$this->email})" : $this->email;
+    }
+
+    /** @return string[] */
+    public function auditExcludedFields(): array
+    {
+        return ['password_hash', 'token_version', 'last_login_at'];
     }
 }

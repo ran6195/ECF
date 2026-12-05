@@ -22,6 +22,7 @@ const capabilityLabels = [
   { key: 'delete_forms', label: 'Elimina form' },
   { key: 'manage_users', label: 'Gestisce utenti subordinati' },
   { key: 'manage_api_keys', label: 'Gestisce Chiavi API (/api/v1)' },
+  { key: 'view_audit_logs', label: 'Consulta ed esporta il registro attività' },
 ]
 
 async function changePassword() {

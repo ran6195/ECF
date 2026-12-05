@@ -9,6 +9,7 @@ use Ecf\Models\ApiKey;
 use Ecf\Models\Form;
 use Ecf\Models\Submission;
 use Ecf\Services\ApiSchemaService;
+use Ecf\Services\Auditor;
 use Ecf\Services\FormDefinitionService;
 use Ecf\Services\FormRenderer;
 use Ecf\Support\Env;
@@ -100,6 +101,7 @@ final class ApiV1Controller
             return Response::error($response, 'Form non trovato.', 404);
         }
 
+        Auditor::instance()->setFormId($form->id);
         $data = (new FormDefinitionService())->serializeForApi($form, $this->appUrl($request), true);
 
         return Response::success($response, $data);
@@ -173,7 +175,19 @@ final class ApiV1Controller
         $form = new Form($attrs);
         $form->save();
 
+        Auditor::instance()->setFormId($form->id);
         $service->syncFields($form, is_array($body['fields'] ?? null) ? array_values($body['fields']) : []);
+
+        if ($form->status === 'active') {
+            Auditor::instance()->record('publish', 'form.published', [
+                'form_id' => $form->id,
+                'subject_type' => 'form',
+                'subject_id' => (string) $form->id,
+                'subject_label' => $form->name,
+                'outcome' => 'ok',
+                'properties' => ['from_status' => null, 'to_status' => 'active'],
+            ]);
+        }
 
         if ($idempotencyKey !== '') {
             ApiIdempotencyKey::updateOrCreate(
@@ -197,6 +211,8 @@ final class ApiV1Controller
         if ($form === null) {
             return Response::error($response, 'Form non trovato.', 404);
         }
+
+        Auditor::instance()->setFormId($form->id);
 
         $patch = $this->parsedJsonBody($request);
         if ($patch === null) {
@@ -230,8 +246,24 @@ final class ApiV1Controller
             return Response::validationError($response, $errors);
         }
 
+        $previousStatus = (string) $form->status;
         $form->fill($service->extractFormAttributes($merged, $form->status));
         $form->save();
+
+        if ($previousStatus !== $form->status && ($form->status === 'active' || $previousStatus === 'active')) {
+            Auditor::instance()->record(
+                'publish',
+                $form->status === 'active' ? 'form.published' : 'form.unpublished',
+                [
+                    'form_id' => $form->id,
+                    'subject_type' => 'form',
+                    'subject_id' => (string) $form->id,
+                    'subject_label' => $form->name,
+                    'outcome' => 'ok',
+                    'properties' => ['from_status' => $previousStatus, 'to_status' => $form->status],
+                ]
+            );
+        }
 
         if (array_key_exists('fields', $patch)) {
             $service->syncFields($form, is_array($merged['fields'] ?? null) ? array_values($merged['fields']) : []);
@@ -251,6 +283,8 @@ final class ApiV1Controller
         if ($original === null) {
             return Response::error($response, 'Form non trovato.', 404);
         }
+
+        Auditor::instance()->setFormId($original->id);
 
         $body = (array) ($request->getParsedBody() ?? []);
         $customName = isset($body['name']) && is_string($body['name']) ? trim($body['name']) : '';
@@ -277,6 +311,18 @@ final class ApiV1Controller
             $cloneAttr->form_id = $copy->id;
             $cloneAttr->save();
         }
+
+        Auditor::instance()->record('action', 'form.duplicated', [
+            'form_id' => $copy->id,
+            'subject_type' => 'form',
+            'subject_id' => (string) $copy->id,
+            'subject_label' => $copy->name,
+            'outcome' => 'ok',
+            'properties' => [
+                'source_form_id' => $original->id,
+                'source_form_name' => $original->name,
+            ],
+        ]);
 
         $data = $service->serializeForApi($copy->fresh('fields'), $this->appUrl($request), true);
 
@@ -317,6 +363,8 @@ final class ApiV1Controller
             return Response::error($response, 'Form non trovato.', 404);
         }
 
+        Auditor::instance()->setFormId($form->id);
+
         $id = $form->id;
         $uuid = $form->uuid;
         $form->delete();
@@ -332,6 +380,7 @@ final class ApiV1Controller
             return Response::error($response, 'Form non trovato.', 404);
         }
 
+        Auditor::instance()->setFormId($form->id);
         $query = $request->getQueryParams();
         $page = max(1, (int) ($query['page'] ?? 1));
         $perPage = min(100, max(1, (int) ($query['per_page'] ?? 20)));

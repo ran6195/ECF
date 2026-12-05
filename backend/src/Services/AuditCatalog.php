@@ -1,0 +1,196 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Ecf\Services;
+
+/**
+ * Catalogo centrale dei testi leggibili in italiano per il registro attività.
+ * Nel DB si salvano esclusivamente codici stabili; la traduzione avviene solo
+ * alla lettura (API + CSV).
+ *
+ * IMPORTANTE: ogni nuova rotta o azione aggiunta al backend va inserita qui.
+ */
+final class AuditCatalog
+{
+    /** @var array<string, string> */
+    public const CATEGORIES = [
+        'view' => 'Consultazione',
+        'action' => 'Azione',
+        'change' => 'Modifica dati',
+        'access' => 'Accesso',
+        'system' => 'Sistema',
+        'publish' => 'Pubblicazione',
+    ];
+
+    /** @var array<string, string> */
+    public const OUTCOMES = [
+        'ok' => 'Riuscito',
+        'invalid' => 'Dati non validi',
+        'denied' => 'Negato',
+        'not_found' => 'Non trovato',
+        'expired' => 'Scaduto',
+        'throttled' => 'Troppi tentativi',
+        'error' => 'Errore',
+    ];
+
+    /** @var array<string, string> */
+    public const CHANNELS = [
+        'web' => 'Pannello web',
+        'api' => 'API / Embed',
+        'console' => 'Console',
+        'job' => 'Processo',
+    ];
+
+    /** @var array<string, string> */
+    public const ROLES = [
+        'super_admin' => 'Super Admin',
+        'admin' => 'Admin',
+        'editor' => 'Editor',
+        'viewer' => 'Viewer',
+        'api_key' => 'Chiave API',
+    ];
+
+    /** @var array<string, string> */
+    public const SUBJECTS = [
+        'form' => 'Form',
+        'form_field' => 'Campo form',
+        'user' => 'Utente',
+        'api_key' => 'Chiave API',
+        'submission' => 'Submission',
+    ];
+
+    /** @var array<string, string> Codici azione (nomi rotta, eventi modelli, accessi, dominio, sistema) */
+    public const ACTIONS = [
+        // --- Accessi (category: access) ---
+        'login' => 'Accesso con password',
+        'login_failed' => 'Tentativo di accesso fallito',
+        'logout' => 'Uscita dall\'account',
+        'password_changed' => 'Cambio password personale',
+        'password_reset_requested' => 'Richiesta recupero password',
+        'password_reset' => 'Impostazione nuova password via link',
+        'user.invited' => 'Invio email di invito utente',
+        'api_key.created' => 'Creazione chiave API',
+        'api_key.revoked' => 'Revoca chiave API',
+        'api_key.deleted' => 'Eliminazione chiave API',
+
+        // --- Eventi di dominio (category: publish / action) ---
+        'form.published' => 'Pubblicazione form (stato attivo)',
+        'form.unpublished' => 'Cambio stato form (bozza/disabilitato)',
+        'form.duplicated' => 'Duplicazione form',
+
+        // --- Modifiche modelli (category: change) ---
+        'form.created' => 'Creazione form',
+        'form.updated' => 'Modifica form',
+        'form.deleted' => 'Eliminazione form',
+        'form_field.created' => 'Aggiunta campo form',
+        'form_field.updated' => 'Modifica campo form',
+        'form_field.deleted' => 'Rimozione campo form',
+        'user.created' => 'Creazione utente',
+        'user.updated' => 'Modifica utente',
+        'user.deleted' => 'Eliminazione utente',
+        'api_key.updated' => 'Aggiornamento chiave API',
+
+        // --- Sistema / console (category: system) ---
+        'command' => 'Esecuzione comando console',
+        'audit.pruned' => 'Pulizia periodica registro attività',
+
+        // --- Rotte Auth ---
+        'POST /api/auth/login' => 'Invio credenziali di accesso',
+        'POST /api/auth/logout' => 'Disconnessione utente',
+        'GET /api/auth/me' => 'Verifica profilo utente',
+        'POST /api/auth/change-password' => 'Richiesta cambio password',
+        'POST /api/auth/forgot-password' => 'Richiesta email recupero password',
+        'POST /api/auth/reset-password' => 'Conferma nuova password da link',
+
+        // --- Rotte Admin Form ---
+        'GET /api/forms' => 'Elenco form',
+        'POST /api/forms' => 'Creazione nuovo form',
+        'POST /api/forms/preview' => 'Anteprima live form',
+        'GET /api/forms/{id:[0-9]+}' => 'Apertura dettaglio form',
+        'PUT /api/forms/{id:[0-9]+}' => 'Salvataggio modifiche form',
+        'DELETE /api/forms/{id:[0-9]+}' => 'Eliminazione form',
+        'POST /api/forms/{id:[0-9]+}/duplicate' => 'Duplicazione form',
+        'GET /api/forms/{id:[0-9]+}/submissions' => 'Consultazione submission del form',
+        'GET /api/forms/{id:[0-9]+}/submissions/export' => 'Export CSV submission del form',
+        'POST /api/forms/{id:[0-9]+}/brevo/test-connection' => 'Test connessione Brevo',
+        'GET /api/forms/{id:[0-9]+}/brevo/attributes' => 'Lettura attributi Brevo',
+        'POST /api/forms/{id:[0-9]+}/mail/test' => 'Invio email di test SMTP',
+        'GET /api/mail/status' => 'Verifica stato SMTP globale',
+
+        // --- Rotte Admin Submission globali ---
+        'GET /api/submissions' => 'Consultazione tutte le submission',
+        'GET /api/submissions/latest' => 'Polling live submission',
+        'GET /api/submissions/export' => 'Export CSV di tutte le submission',
+
+        // --- Rotte Admin Utenti ---
+        'GET /api/users' => 'Elenco utenti',
+        'POST /api/users' => 'Creazione utente',
+        'PUT /api/users/{id:[0-9]+}' => 'Modifica utente',
+        'POST /api/users/{id:[0-9]+}/invite' => 'Reinvio invito email utente',
+        'DELETE /api/users/{id:[0-9]+}' => 'Eliminazione utente',
+
+        // --- Rotte Admin Chiavi API ---
+        'GET /api/api-keys' => 'Elenco chiavi API',
+        'POST /api/api-keys' => 'Generazione chiave API',
+        'DELETE /api/api-keys/{id:[0-9]+}' => 'Revoca/eliminazione chiave API',
+
+        // --- Rotte Registro Attività ---
+        'GET /api/audit-logs' => 'Consultazione registro attività',
+        'GET /api/audit-logs/export' => 'Export CSV registro attività',
+        'POST /api/audit-logs/prune' => 'Avvio manuale pulizia registro',
+
+        // --- Rotte API v1 (machine-to-machine / AI) ---
+        'GET /api/v1/schema' => 'API v1 · Lettura schema',
+        'GET /api/v1/openapi.json' => 'API v1 · Lettura OpenAPI',
+        'GET /api/v1/forms' => 'API v1 · Elenco form',
+        'POST /api/v1/forms' => 'API v1 · Creazione form',
+        'POST /api/v1/forms/preview' => 'API v1 · Anteprima/validazione form',
+        'GET /api/v1/forms/{identifier}' => 'API v1 · Dettaglio form',
+        'PATCH /api/v1/forms/{identifier}' => 'API v1 · Modifica parziale form',
+        'DELETE /api/v1/forms/{identifier}' => 'API v1 · Eliminazione form',
+        'POST /api/v1/forms/{identifier}/duplicate' => 'API v1 · Duplicazione form',
+        'GET /api/v1/forms/{identifier}/submissions' => 'API v1 · Lettura submission',
+
+        // --- Rotte Embed pubbliche ---
+        'POST /api/embed/{uuid}/submit' => 'Invio pubblico form (embed)',
+    ];
+
+    public static function categoryLabel(string $code): string
+    {
+        return self::CATEGORIES[$code] ?? $code;
+    }
+
+    public static function outcomeLabel(string $code): string
+    {
+        return self::OUTCOMES[$code] ?? $code;
+    }
+
+    public static function channelLabel(string $code): string
+    {
+        return self::CHANNELS[$code] ?? $code;
+    }
+
+    public static function roleLabel(?string $code): ?string
+    {
+        if ($code === null || $code === '') {
+            return null;
+        }
+
+        return self::ROLES[$code] ?? $code;
+    }
+
+    public static function subjectLabel(?string $code): ?string
+    {
+        if ($code === null || $code === '') {
+            return null;
+        }
+
+        return self::SUBJECTS[$code] ?? $code;
+    }
+
+    public static function actionLabel(string $code): string
+    {
+        return self::ACTIONS[$code] ?? $code;
+    }
+}

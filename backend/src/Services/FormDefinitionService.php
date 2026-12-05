@@ -412,7 +412,8 @@ final class FormDefinitionService
 
             $toDelete = array_diff($existingById->keys()->all(), $matchedIds);
             if ($toDelete !== []) {
-                FormField::whereIn('id', $toDelete)->delete();
+                // Cancellazione record per record così scatta l'hook Auditable di FormField.
+                FormField::whereIn('id', $toDelete)->get()->each->delete();
             }
 
             foreach ($resolved as [$id, $index, $raw, $slug]) {

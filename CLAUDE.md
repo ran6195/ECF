@@ -23,6 +23,7 @@ composer migrate                  # idempotente; --fresh (php database/migrate.p
 composer seed                     # admin + form "Contatti"; stampa l'UUID pubblico del form
 composer fresh                    # migrate + seed
 composer test                     # PHPUnit
+composer audit:prune              # elimina le voci del registro attività più vecchie di 24 mesi
 vendor/bin/phpunit --filter testNomeDelMetodo    # singolo test
 vendor/bin/phpunit tests/FormValidatorTest.php   # singolo file
 php -S localhost:8080 -t public public/index.php # dev server (index.php fa anche da router per i file statici)
@@ -52,6 +53,15 @@ Per automazioni e agenti AI è esposta un'interfaccia RESTful dedicata sotto `/a
 
 Il pannello admin implementa una gerarchia utenti a 4 ruoli (`super_admin > admin > editor > viewer`, Opzione A — team interno) in `User` + `UserController` + `AuthMiddleware`: `AuthMiddleware` verifica live su DB `is_active` e `token_version` (revoca immediata su cambio ruolo/password/disattivazione) e applica le capability per rotta; `UserController` garantisce non-escalation e protezione dell'ultimo `super_admin` attivo.
 
+**Registro attività (Audit Log).** La tabella immutabile `audit_logs` (visibile solo ai `super_admin` via `/api/audit-logs`, capability `view_audit_logs`) registra:
+- richieste HTTP (`AuditMiddleware`: `view` su GET autenticate, `action` su mutazioni/invii pubblici; esclude `/health`, `/api/audit-logs/latest` e registra solo errori su `/api/submissions/latest` e `/api/forms/preview`);
+- eventi di accesso e dominio (`login`, `login_failed`, `logout`, `password_changed`, `password_reset*`, `user.invited`, `api_key.*`, `form.published/unpublished/duplicated`);
+- modifiche ai modelli core tramite il trait `Ecf\Models\Concerns\Auditable` applicato a `Form`, `FormField`, `User`, `ApiKey` (usando `DatabaseTransactionsManager::afterCommit()` per non loggare transazioni annullate).
+
+Tutte le voci di una stessa richiesta condividono lo stesso `request_id` (ULID) e vengono accumulate nel buffer di `Auditor` per essere scritte con un solo batch `INSERT` a fine risposta (`register_shutdown_function`). Il modello `AuditLog` blocca `save()` su record esistenti, `update()` e `delete()` con `LogicException`. Conservazione: **24 mesi**, con pulizia giornaliera opportunistica in shutdown (per Aruba senza cron), comando CLI `composer audit:prune` e pulsante manuale nella pagina admin.
+
+Attenzione: query di aggiornamento/cancellazione di massa (`Model::where(...)->update()`/`delete()`) saltano gli hook di `Auditable` — per cancellazioni di modelli auditati iterare con `->get()->each->delete()` (vedi `syncFields()`). Per sospendere la registrazione in seed o import usare `Auditor::instance()->withoutAuditing(fn () => ...)`.
+
 ## Modifiche che toccano più file
 
 **Aggiungere un tipo di campo** — vanno allineati tutti:
@@ -66,6 +76,10 @@ Logica condivisa tra render e validazione va in un service dedicato (vedi `TimeS
 **Aggiungere un token di tema:** `Form::THEME_DEFAULTS` + whitelist in `FormController::normalizeStyle()` + `admin/src/theme.js` (`DEFAULT_THEME`, che deve combaciare) + `StyleEditor.vue`. `submitBg` è volutamente fuori da `THEME_DEFAULTS`: senza valore esplicito segue `primary`.
 
 **Cambiare schema DB:** `migrate.php` deve restare idempotente (guard `hasTable`/`hasColumn`) e la stessa variazione va replicata in `deploy/export-sql.php` e in `deploy/migrations/`, perché in collaudo non c'è shell e si importa via phpMyAdmin.
+
+**Aggiungere una rotta o un modello al Registro attività:**
+- Ogni nuova rotta o azione di dominio va aggiunta a `Ecf\Services\AuditCatalog::ACTIONS` con la relativa etichetta italiana (così la pagina Registro attività e l'export CSV la mostrano tradotta anziché con il codice grezzo).
+- Per auditare un nuovo modello Eloquent, usare il trait `Ecf\Models\Concerns\Auditable` e implementare `auditType()`, `auditLabel()` e (se necessario) `auditExcludedFields()` e `auditFormId()`.
 
 ## Vincoli da non rompere
 

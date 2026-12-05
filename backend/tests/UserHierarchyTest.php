@@ -66,14 +66,16 @@ final class UserHierarchyTest extends TestCase
 
         // Super Admin: tutto true.
         $this->assertTrue($super->hasCapability('manage_api_keys'));
+        $this->assertTrue($super->hasCapability('view_audit_logs'));
         $this->assertTrue($super->hasCapability('manage_users'));
         $this->assertTrue($super->hasCapability('view_all_submissions'));
         $this->assertTrue($super->hasCapability('publish_forms'));
         $this->assertTrue($super->hasCapability('delete_forms'));
         $this->assertTrue($super->hasCapability('view_secrets'));
 
-        // Admin: gestisce form, utenti subordinati e vista globale submission, ma NON Chiavi API.
+        // Admin: gestisce form, utenti subordinati e vista globale submission, ma NON Chiavi API né Registro attività.
         $this->assertFalse($admin->hasCapability('manage_api_keys'));
+        $this->assertFalse($admin->hasCapability('view_audit_logs'));
         $this->assertTrue($admin->hasCapability('manage_users'));
         $this->assertTrue($admin->hasCapability('view_all_submissions'));
         $this->assertTrue($admin->hasCapability('publish_forms'));
@@ -88,6 +90,7 @@ final class UserHierarchyTest extends TestCase
         $this->assertFalse($editor->hasCapability('view_secrets'));
         $this->assertFalse($editor->hasCapability('manage_users'));
         $this->assertFalse($editor->hasCapability('manage_api_keys'));
+        $this->assertFalse($editor->hasCapability('view_audit_logs'));
 
         // Viewer: sola lettura su form e submission.
         $this->assertTrue($viewer->hasCapability('view_forms'));

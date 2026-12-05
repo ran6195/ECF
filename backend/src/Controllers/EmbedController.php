@@ -6,6 +6,7 @@ namespace Ecf\Controllers;
 
 use Ecf\Models\Form;
 use Ecf\Models\Submission;
+use Ecf\Services\Auditor;
 use Ecf\Services\BrevoService;
 use Ecf\Services\FormRenderer;
 use Ecf\Services\FormValidator;
@@ -51,6 +52,8 @@ final class EmbedController
         if ($form === null || !$form->isActive()) {
             return Response::error($response, 'Form non trovato o non attivo.', 404);
         }
+
+        Auditor::instance()->setFormId($form->id);
 
         $input = (array) ($request->getParsedBody() ?? []);
 

@@ -27,6 +27,7 @@
     "scripts": {
         "migrate": "php database/migrate.php",
         "seed": "php database/seed.php",
+        "audit:prune": "php database/prune-audit-logs.php",
         "fresh": [
             "@migrate",
             "@seed"

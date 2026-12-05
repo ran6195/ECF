@@ -7,6 +7,7 @@ namespace Ecf\Controllers;
 use Ecf\Models\Form;
 use Ecf\Models\FormField;
 use Ecf\Models\User;
+use Ecf\Services\Auditor;
 use Ecf\Services\FormDefinitionService;
 use Ecf\Services\FormRenderer;
 use Ecf\Support\FieldIcons;
@@ -113,6 +114,17 @@ final class FormController
         ]);
         $form->save();
 
+        Auditor::instance()->setFormId($form->id);
+        if ($form->status === 'active') {
+            Auditor::instance()->record('publish', 'form.published', [
+                'form_id' => $form->id,
+                'subject_type' => 'form',
+                'subject_id' => $form->id,
+                'subject_label' => $form->auditLabel(),
+                'outcome' => 'ok',
+            ]);
+        }
+
         $this->syncFields($form, (array) ($body['fields'] ?? []));
 
         return Response::success($response, $this->serialize($form->fresh('fields'), $canViewSecrets), 'Form creato.', 201);
@@ -156,6 +168,8 @@ final class FormController
             return Response::validationError($response, $errors);
         }
 
+        $previousStatus = $form->status;
+
         $form->fill([
             'name' => trim((string) $body['name']),
             'description' => $this->nullableStr($body['description'] ?? null),
@@ -181,6 +195,21 @@ final class FormController
             'status' => $body['status'] ?? $form->status,
         ]);
         $form->save();
+
+        if ($previousStatus !== $form->status) {
+            Auditor::instance()->record(
+                'publish',
+                $form->status === 'active' ? 'form.published' : 'form.unpublished',
+                [
+                    'form_id' => $form->id,
+                    'subject_type' => 'form',
+                    'subject_id' => $form->id,
+                    'subject_label' => $form->auditLabel(),
+                    'outcome' => 'ok',
+                    'properties' => ['from' => $previousStatus, 'to' => $form->status],
+                ]
+            );
+        }
 
         $this->syncFields($form, (array) ($body['fields'] ?? []));
 
@@ -222,6 +251,15 @@ final class FormController
             $clone->form_id = $copy->id;
             $clone->save();
         }
+
+        Auditor::instance()->record('action', 'form.duplicated', [
+            'form_id' => $copy->id,
+            'subject_type' => 'form',
+            'subject_id' => $copy->id,
+            'subject_label' => $copy->auditLabel(),
+            'outcome' => 'ok',
+            'properties' => ['source_form_id' => $original->id, 'source_form_name' => $original->name],
+        ]);
 
         return Response::success($response, $this->serialize($copy->fresh('fields'), $this->canViewSecrets($request)), 'Form duplicato.', 201);
     }
@@ -285,7 +323,8 @@ final class FormController
             }
             $toDelete = array_diff($existingIds, $incomingIds);
             if ($toDelete !== []) {
-                FormField::whereIn('id', $toDelete)->delete();
+                // Cancellazione record per record così scatta l'hook Auditable di FormField.
+                FormField::whereIn('id', $toDelete)->get()->each->delete();
             }
 
             foreach (array_values($incoming) as $index => $raw) {

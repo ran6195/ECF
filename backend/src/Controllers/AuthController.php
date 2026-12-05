@@ -6,6 +6,7 @@ namespace Ecf\Controllers;
 
 use Ecf\Models\PasswordToken;
 use Ecf\Models\User;
+use Ecf\Services\Auditor;
 use Ecf\Services\MailerService;
 use Ecf\Services\PasswordTokenService;
 use Ecf\Support\Env;
@@ -35,20 +36,61 @@ final class AuthController
 
         // Messaggio generico: non rivela se l'email esiste.
         if ($user === null || !$user->verifyPassword($password)) {
+            Auditor::instance()->record('access', 'login_failed', [
+                'user' => null,
+                'outcome' => 'denied',
+                'properties' => [
+                    'email' => $email,
+                    'user_exists' => $user !== null,
+                ],
+            ]);
             return Response::error($response, 'Credenziali non valide.', 401);
         }
 
         if (!$user->is_active) {
+            Auditor::instance()->record('access', 'login_failed', [
+                'user' => $user,
+                'outcome' => 'denied',
+                'properties' => [
+                    'email' => $email,
+                    'reason' => 'account_disabled',
+                ],
+            ]);
             return Response::error($response, 'Account disattivato. Contatta un amministratore.', 403);
         }
 
         $user->last_login_at = date('Y-m-d H:i:s');
         $user->save();
 
+        Auditor::instance()->setUser($user);
+        Auditor::instance()->record('access', 'login', [
+            'user' => $user,
+            'outcome' => 'ok',
+            'properties' => [
+                'remember' => !empty($body['remember']),
+            ],
+        ]);
+
         return Response::success($response, [
             'token' => $this->issueToken($user),
             'user' => $user->toPublicArray(true),
         ]);
+    }
+
+    /**
+     * POST /api/auth/logout → registra l'uscita esplicita nel registro attività.
+     */
+    public function logout(Request $request, Response7 $response): Response7
+    {
+        /** @var User $user */
+        $user = $request->getAttribute('user');
+
+        Auditor::instance()->record('access', 'logout', [
+            'user' => $user,
+            'outcome' => 'ok',
+        ]);
+
+        return Response::success($response, null, 'Disconnessione registrata.');
     }
 
     /**
@@ -91,6 +133,14 @@ final class AuthController
         $user->token_version = ((int) $user->token_version) + 1;
         $user->save();
 
+        Auditor::instance()->record('access', 'password_changed', [
+            'user' => $user,
+            'subject_type' => 'user',
+            'subject_id' => $user->id,
+            'subject_label' => $user->auditLabel(),
+            'outcome' => 'ok',
+        ]);
+
         return Response::success($response, [
             'token' => $this->issueToken($user),
             'user' => $user->toPublicArray(true),
@@ -122,6 +172,14 @@ final class AuthController
         if ($user !== null && $user->is_active) {
             try {
                 (new PasswordTokenService())->sendLink($user, PasswordToken::PURPOSE_RESET, $this->appUrl($request));
+                Auditor::instance()->record('access', 'password_reset_requested', [
+                    'user' => null,
+                    'subject_type' => 'user',
+                    'subject_id' => $user->id,
+                    'subject_label' => $user->auditLabel(),
+                    'outcome' => 'ok',
+                    'properties' => ['email' => $email],
+                ]);
             } catch (\Throwable) {
                 // Non esponiamo dettagli interni SMTP su un endpoint pubblico.
             }
@@ -169,6 +227,15 @@ final class AuthController
 
         $record->used_at = date('Y-m-d H:i:s');
         $record->save();
+
+        Auditor::instance()->record('access', 'password_reset', [
+            'user' => $user,
+            'subject_type' => 'user',
+            'subject_id' => $user->id,
+            'subject_label' => $user->auditLabel(),
+            'outcome' => 'ok',
+            'properties' => ['purpose' => $record->purpose],
+        ]);
 
         return Response::success($response, null, 'Password impostata correttamente. Ora puoi accedere.');
     }

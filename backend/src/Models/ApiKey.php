@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ecf\Models;
 
+use Ecf\Models\Concerns\Auditable;
 use Illuminate\Database\Eloquent\Model;
 
 /**
@@ -23,6 +24,8 @@ use Illuminate\Database\Eloquent\Model;
  */
 class ApiKey extends Model
 {
+    use Auditable;
+
     public const PREFIX = 'ecf_';
 
     /** @var array<string, string> scope => descrizione leggibile */
@@ -130,5 +133,21 @@ class ApiKey extends Model
         }
 
         return $out;
+    }
+
+    public function auditType(): string
+    {
+        return 'api_key';
+    }
+
+    public function auditLabel(): ?string
+    {
+        return $this->name ? "{$this->name} ({$this->key_prefix}…)" : $this->key_prefix;
+    }
+
+    /** @return string[] */
+    public function auditExcludedFields(): array
+    {
+        return ['key_hash', 'last_used_at'];
     }
 }

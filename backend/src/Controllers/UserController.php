@@ -6,6 +6,7 @@ namespace Ecf\Controllers;
 
 use Ecf\Models\PasswordToken;
 use Ecf\Models\User;
+use Ecf\Services\Auditor;
 use Ecf\Services\MailerService;
 use Ecf\Services\PasswordTokenService;
 use Ecf\Support\Env;
@@ -239,6 +240,13 @@ final class UserController
 
         try {
             (new PasswordTokenService())->sendLink($target, PasswordToken::PURPOSE_INVITE, $this->appUrl($request));
+            Auditor::instance()->record('access', 'user.invited', [
+                'subject_type' => 'user',
+                'subject_id' => $target->id,
+                'subject_label' => $target->auditLabel(),
+                'outcome' => 'ok',
+                'properties' => ['email' => $target->email],
+            ]);
         } catch (\Throwable $e) {
             return Response::error($response, $e->getMessage(), 502);
         }

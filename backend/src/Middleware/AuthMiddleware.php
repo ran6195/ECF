@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ecf\Middleware;
 
 use Ecf\Models\User;
+use Ecf\Services\Auditor;
 use Ecf\Support\Jwt;
 use Ecf\Support\Response;
 use Psr\Http\Message\ResponseInterface;
@@ -69,6 +70,8 @@ final class AuthMiddleware implements MiddlewareInterface
             $request = $request
                 ->withAttribute('auth', $claims)
                 ->withAttribute('user', $user);
+
+            Auditor::instance()->setUser($user);
         }
 
         if ($this->requiredCapability !== null && !$user->hasCapability($this->requiredCapability)) {

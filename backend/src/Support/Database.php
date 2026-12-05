@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ecf\Support;
 
 use Illuminate\Database\Capsule\Manager as Capsule;
+use Illuminate\Database\DatabaseTransactionsManager;
 
 /**
  * Inizializza Eloquent (Capsule) usando le variabili d'ambiente.
@@ -43,6 +44,12 @@ final class Database
             // automaticamente CET/CEST.
             'timezone' => (new \DateTime('now', new \DateTimeZone('Europe/Rome')))->format('P'),
         ]);
+
+        // Attiva il gestore transazioni per supportare Connection::afterCommit()
+        // senza richiedere illuminate/events (usato dal registro attività).
+        $transactions = new DatabaseTransactionsManager();
+        $capsule->getContainer()->instance('db.transactions', $transactions);
+        $capsule->getConnection()->setTransactionManager($transactions);
 
         // Rende disponibili i metodi statici sui Model Eloquent.
         $capsule->setAsGlobal();

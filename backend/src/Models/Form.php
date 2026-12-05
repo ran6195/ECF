@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ecf\Models;
 
+use Ecf\Models\Concerns\Auditable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
@@ -34,6 +35,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  */
 class Form extends Model
 {
+    use Auditable;
+
     protected $table = 'forms';
 
     protected $fillable = [
@@ -196,5 +199,20 @@ class Form extends Model
         return (bool) $this->autoresponder_enabled
             && is_string($this->autoresponder_email_field) && $this->autoresponder_email_field !== ''
             && is_string($this->autoresponder_body) && trim($this->autoresponder_body) !== '';
+    }
+
+    public function auditType(): string
+    {
+        return 'form';
+    }
+
+    public function auditLabel(): ?string
+    {
+        return $this->name ?: $this->uuid;
+    }
+
+    public function auditFormId(): ?int
+    {
+        return $this->id !== null ? (int) $this->id : null;
     }
 }

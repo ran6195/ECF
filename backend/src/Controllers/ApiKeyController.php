@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ecf\Controllers;
 
 use Ecf\Models\ApiKey;
+use Ecf\Services\Auditor;
 use Ecf\Support\Response;
 use Psr\Http\Message\ResponseInterface as Response7;
 use Psr\Http\Message\ServerRequestInterface as Request;
@@ -80,6 +81,14 @@ final class ApiKeyController
         ]);
         $key->save();
 
+        Auditor::instance()->record('access', 'api_key.created', [
+            'subject_type' => 'api_key',
+            'subject_id' => $key->id,
+            'subject_label' => $key->auditLabel(),
+            'outcome' => 'ok',
+            'properties' => ['scopes' => $scopes],
+        ]);
+
         $data = $this->serialize($key);
         $data['token'] = $generated['plain'];
 
@@ -105,13 +114,27 @@ final class ApiKeyController
         $purge = !empty($query['purge']);
 
         if ($purge && $key->revoked_at !== null) {
+            $id = $key->id;
+            $label = $key->auditLabel();
             $key->delete();
+            Auditor::instance()->record('access', 'api_key.deleted', [
+                'subject_type' => 'api_key',
+                'subject_id' => $id,
+                'subject_label' => $label,
+                'outcome' => 'ok',
+            ]);
             return Response::success($response, null, 'Chiave API eliminata definitivamente.');
         }
 
         if ($key->revoked_at === null) {
             $key->revoked_at = date('Y-m-d H:i:s');
             $key->save();
+            Auditor::instance()->record('access', 'api_key.revoked', [
+                'subject_type' => 'api_key',
+                'subject_id' => $key->id,
+                'subject_label' => $key->auditLabel(),
+                'outcome' => 'ok',
+            ]);
         }
 
         return Response::success($response, $this->serialize($key), 'Chiave API revocata.');

@@ -60,6 +60,8 @@ function doLogout() {
   live.stop()
   toast.clearAll()
   toast.suppressAuthErrors(1500)
+  // Registra l'evento di uscita sul backend prima di rimuovere il token locale.
+  api.post('/api/auth/logout').catch(() => {})
   logout()
   router.push({ name: 'login' })
 }
@@ -140,7 +142,7 @@ function doLogout() {
           >{{ live.unreadCount.value > 99 ? '99+' : live.unreadCount.value }}</span>
         </router-link>
 
-        <template v-if="can('manage_users') || can('manage_api_keys')">
+        <template v-if="can('manage_users') || can('manage_api_keys') || can('view_audit_logs')">
           <div v-if="!collapsed" class="ed-group">Amministrazione</div>
           <router-link
             v-if="can('manage_users')"
@@ -171,6 +173,21 @@ function doLogout() {
               <path d="M11 12l9-9M16 7l3 3M19 4l2 2" />
             </svg>
             <span v-if="!collapsed">Chiavi API</span>
+          </router-link>
+          <router-link
+            v-if="can('view_audit_logs')"
+            :to="{ name: 'audit-logs' }"
+            active-class=""
+            exact-active-class=""
+            :aria-current="route.name === 'audit-logs' ? 'page' : undefined"
+            :title="collapsed ? 'Registro attività' : undefined"
+          >
+            <svg class="ed-icon" viewBox="0 0 24 24">
+              <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" />
+              <rect x="9" y="3" width="6" height="4" rx="1" />
+              <path d="M9 12h6M9 16h4" />
+            </svg>
+            <span v-if="!collapsed">Registro attività</span>
           </router-link>
         </template>
       </nav>
