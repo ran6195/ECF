@@ -42,7 +42,7 @@ $q = static fn (string $s): string => "'" . str_replace("'", "''", $s) . "'";
 
 $dropBlock = $fresh
     ? "\n-- Modalità --fresh: elimina eventuali tabelle esistenti prima di ricrearle.\n"
-        . "DROP TABLE IF EXISTS `api_idempotency_keys`, `api_keys`, `brevo_attributes`, `submissions`, `form_fields`, `forms`, `users`;\n"
+        . "DROP TABLE IF EXISTS `password_tokens`, `api_idempotency_keys`, `api_keys`, `brevo_attributes`, `submissions`, `form_fields`, `forms`, `users`;\n"
     : '';
 
 $sql = <<<SQL
@@ -57,11 +57,32 @@ SET FOREIGN_KEY_CHECKS = 0;{$dropBlock}
 CREATE TABLE IF NOT EXISTS `users` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `email` VARCHAR(190) NOT NULL,
+  `name` VARCHAR(190) NULL,
   `password_hash` VARCHAR(255) NOT NULL,
+  `role` ENUM('super_admin','admin','editor','viewer') NOT NULL DEFAULT 'viewer',
+  `is_active` TINYINT(1) NOT NULL DEFAULT 1,
+  `parent_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `token_version` INT UNSIGNED NOT NULL DEFAULT 1,
+  `last_login_at` TIMESTAMP NULL DEFAULT NULL,
   `created_at` TIMESTAMP NULL DEFAULT NULL,
   `updated_at` TIMESTAMP NULL DEFAULT NULL,
   PRIMARY KEY (`id`),
-  UNIQUE KEY `users_email_unique` (`email`)
+  UNIQUE KEY `users_email_unique` (`email`),
+  CONSTRAINT `users_parent_id_foreign` FOREIGN KEY (`parent_id`) REFERENCES `users` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --- password_tokens ---
+CREATE TABLE IF NOT EXISTS `password_tokens` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `user_id` BIGINT UNSIGNED NOT NULL,
+  `token_hash` CHAR(64) NOT NULL,
+  `purpose` ENUM('invite','reset') NOT NULL DEFAULT 'reset',
+  `expires_at` TIMESTAMP NOT NULL,
+  `used_at` TIMESTAMP NULL DEFAULT NULL,
+  `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `password_tokens_token_hash_unique` (`token_hash`),
+  CONSTRAINT `password_tokens_user_id_foreign` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- --- forms ---
@@ -181,8 +202,8 @@ CREATE TABLE IF NOT EXISTS `api_idempotency_keys` (
 -- Seed
 -- =====================================================================
 
-INSERT INTO `users` (`email`, `password_hash`, `created_at`, `updated_at`)
-VALUES ({$q($adminEmail)}, {$q($hash)}, NOW(), NOW());
+INSERT INTO `users` (`email`, `name`, `password_hash`, `role`, `is_active`, `token_version`, `created_at`, `updated_at`)
+VALUES ({$q($adminEmail)}, 'Amministratore', {$q($hash)}, 'super_admin', 1, 1, NOW(), NOW());
 
 INSERT INTO `forms` (`uuid`, `name`, `description`, `success_message`, `allowed_origins`, `status`, `created_at`, `updated_at`)
 VALUES ({$q($uuid)}, 'Contatti', 'Modulo di contatto di esempio.', 'Grazie! Ti risponderemo al più presto.', NULL, 'active', NOW(), NOW());

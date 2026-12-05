@@ -6,6 +6,7 @@ namespace Ecf\Controllers;
 
 use Ecf\Models\Form;
 use Ecf\Models\FormField;
+use Ecf\Models\User;
 use Ecf\Services\FormDefinitionService;
 use Ecf\Services\FormRenderer;
 use Ecf\Support\FieldIcons;
@@ -49,13 +50,36 @@ final class FormController
             return Response::error($response, 'Form non trovato.', 404);
         }
 
-        return Response::success($response, $this->serialize($form));
+        $includeSecrets = $this->canViewSecrets($request);
+
+        return Response::success($response, $this->serialize($form, $includeSecrets));
     }
 
     /** POST /api/forms → crea form + fields. */
     public function store(Request $request, Response7 $response): Response7
     {
         $body = (array) ($request->getParsedBody() ?? []);
+        $canPublish = $this->canPublish($request);
+        $canViewSecrets = $this->canViewSecrets($request);
+
+        $requestedStatus = (string) ($body['status'] ?? 'draft');
+        if (!$canPublish && $requestedStatus !== 'draft') {
+            return Response::error(
+                $response,
+                'Solo Admin e Super Admin possono pubblicare o disattivare un form. Salvalo come Bozza.',
+                403
+            );
+        }
+
+        if (!$canViewSecrets) {
+            $body['recaptcha_enabled'] = false;
+            $body['recaptcha_site_key'] = null;
+            $body['recaptcha_secret_key'] = null;
+            $body['brevo_enabled'] = false;
+            $body['brevo_api_key'] = null;
+            $body['brevo_list_id'] = null;
+            $body['brevo_field_mapping'] = null;
+        }
 
         $errors = $this->validateFormBody($body);
         if ($errors !== []) {
@@ -91,7 +115,7 @@ final class FormController
 
         $this->syncFields($form, (array) ($body['fields'] ?? []));
 
-        return Response::success($response, $this->serialize($form->fresh('fields')), 'Form creato.', 201);
+        return Response::success($response, $this->serialize($form->fresh('fields'), $canViewSecrets), 'Form creato.', 201);
     }
 
     /** PUT /api/forms/{id} → aggiorna form e sincronizza i fields. */
@@ -103,6 +127,29 @@ final class FormController
         }
 
         $body = (array) ($request->getParsedBody() ?? []);
+        $canPublish = $this->canPublish($request);
+        $canViewSecrets = $this->canViewSecrets($request);
+
+        $requestedStatus = (string) ($body['status'] ?? $form->status);
+        if (!$canPublish && $requestedStatus !== $form->status) {
+            return Response::error(
+                $response,
+                'Solo Admin e Super Admin possono cambiare lo stato di pubblicazione del form.',
+                403
+            );
+        }
+
+        // Un Editor non vede i segreti (reCAPTCHA secret / Brevo API key): preserviamo
+        // i valori già salvati su DB così una modifica ai campi non azzera le integrazioni.
+        if (!$canViewSecrets) {
+            $body['recaptcha_enabled'] = $form->recaptcha_enabled;
+            $body['recaptcha_site_key'] = $form->recaptcha_site_key;
+            $body['recaptcha_secret_key'] = $form->recaptcha_secret_key;
+            $body['brevo_enabled'] = $form->brevo_enabled;
+            $body['brevo_api_key'] = $form->brevo_api_key;
+            $body['brevo_list_id'] = $form->brevo_list_id;
+            $body['brevo_field_mapping'] = $form->brevo_field_mapping;
+        }
 
         $errors = $this->validateFormBody($body);
         if ($errors !== []) {
@@ -137,7 +184,7 @@ final class FormController
 
         $this->syncFields($form, (array) ($body['fields'] ?? []));
 
-        return Response::success($response, $this->serialize($form->fresh('fields')), 'Form aggiornato.');
+        return Response::success($response, $this->serialize($form->fresh('fields'), $canViewSecrets), 'Form aggiornato.');
     }
 
     /** DELETE /api/forms/{id}. */
@@ -176,7 +223,7 @@ final class FormController
             $clone->save();
         }
 
-        return Response::success($response, $this->serialize($copy->fresh('fields')), 'Form duplicato.', 201);
+        return Response::success($response, $this->serialize($copy->fresh('fields'), $this->canViewSecrets($request)), 'Form duplicato.', 201);
     }
 
     /**
@@ -266,7 +313,19 @@ final class FormController
         });
     }
 
-    private function serialize(Form $form): array
+    private function canPublish(Request $request): bool
+    {
+        $user = $request->getAttribute('user');
+        return !($user instanceof User) || $user->canPublishForms();
+    }
+
+    private function canViewSecrets(Request $request): bool
+    {
+        $user = $request->getAttribute('user');
+        return !($user instanceof User) || $user->canViewSecrets();
+    }
+
+    private function serialize(Form $form, bool $includeSecrets = true): array
     {
         return [
             'id' => $form->id,
@@ -279,9 +338,9 @@ final class FormController
             'style' => $form->style,
             'recaptcha_enabled' => $form->recaptcha_enabled,
             'recaptcha_site_key' => $form->recaptcha_site_key,
-            'recaptcha_secret_key' => $form->recaptcha_secret_key,
+            'recaptcha_secret_key' => $includeSecrets ? $form->recaptcha_secret_key : null,
             'brevo_enabled' => $form->brevo_enabled,
-            'brevo_api_key' => $form->brevo_api_key,
+            'brevo_api_key' => $includeSecrets ? $form->brevo_api_key : null,
             'brevo_list_id' => $form->brevo_list_id,
             'brevo_field_mapping' => $form->brevo_field_mapping,
             'notify_enabled' => $form->notify_enabled,

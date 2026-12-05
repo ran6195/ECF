@@ -9,11 +9,22 @@ const user = ref(JSON.parse(localStorage.getItem(USER_KEY) || 'null'))
 
 export function useAuth() {
   const isAuthenticated = computed(() => !!token.value)
+  const capabilities = computed(() => user.value?.capabilities || {})
+  const roleLabel = computed(() => user.value?.role_label || user.value?.role || '')
+
+  function can(capability) {
+    return !!capabilities.value[capability]
+  }
 
   function setSession(newToken, newUser) {
     token.value = newToken
     user.value = newUser
     localStorage.setItem(TOKEN_KEY, newToken)
+    localStorage.setItem(USER_KEY, JSON.stringify(newUser))
+  }
+
+  function setUser(newUser) {
+    user.value = newUser
     localStorage.setItem(USER_KEY, JSON.stringify(newUser))
   }
 
@@ -24,11 +35,19 @@ export function useAuth() {
     localStorage.removeItem(USER_KEY)
   }
 
-  return { token, user, isAuthenticated, setSession, logout }
+  return { token, user, isAuthenticated, capabilities, roleLabel, can, setSession, setUser, logout }
 }
 
 export function getToken() {
   return token.value
+}
+
+export function getUser() {
+  return user.value
+}
+
+export function hasCapability(capability) {
+  return !!user.value?.capabilities?.[capability]
 }
 
 export function clearSession() {

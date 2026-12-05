@@ -2,10 +2,12 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../api/client'
+import { useAuth } from '../api/auth'
 import { useToast } from '../composables/useToast'
 import SnippetBox from '../components/SnippetBox.vue'
 
 const router = useRouter()
+const { can } = useAuth()
 const toast = useToast()
 
 const forms = ref([])
@@ -74,7 +76,7 @@ onMounted(load)
         <h1>Form</h1>
         <p>Gestisci i moduli centralizzati, lo stile, le integrazioni e gli snippet di embed.</p>
       </div>
-      <router-link class="btn" :to="{ name: 'form-new' }">+ Nuovo form</router-link>
+      <router-link v-if="can('edit_forms')" class="btn" :to="{ name: 'form-new' }">+ Nuovo form</router-link>
     </div>
 
     <div v-if="!loading && forms.length" class="toolbar">
@@ -129,9 +131,11 @@ onMounted(load)
           <router-link class="btn small secondary" :to="{ name: 'submissions', params: { id: form.id } }">
             Submission
           </router-link>
-          <router-link class="btn small" :to="{ name: 'form-edit', params: { id: form.id } }">Modifica</router-link>
-          <button class="btn small secondary" type="button" @click="duplicate(form)">Duplica</button>
-          <button class="btn small danger" type="button" @click="remove(form)">Elimina</button>
+          <router-link class="btn small" :to="{ name: 'form-edit', params: { id: form.id } }">
+            {{ can('edit_forms') ? 'Modifica' : 'Dettaglio' }}
+          </router-link>
+          <button v-if="can('edit_forms')" class="btn small secondary" type="button" @click="duplicate(form)">Duplica</button>
+          <button v-if="can('delete_forms')" class="btn small danger" type="button" @click="remove(form)">Elimina</button>
         </div>
       </div>
 

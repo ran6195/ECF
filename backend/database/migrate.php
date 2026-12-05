@@ -30,7 +30,7 @@ $fresh = in_array('--fresh', $argv ?? [], true);
 if ($fresh) {
     echo "Modalità --fresh: elimino le tabelle esistenti...\n";
     $schema->disableForeignKeyConstraints();
-    foreach (['api_idempotency_keys', 'api_keys', 'brevo_attributes', 'submissions', 'form_fields', 'forms', 'users'] as $table) {
+    foreach (['password_tokens', 'api_idempotency_keys', 'api_keys', 'brevo_attributes', 'submissions', 'form_fields', 'forms', 'users'] as $table) {
         $schema->dropIfExists($table);
     }
     $schema->enableForeignKeyConstraints();
@@ -41,10 +41,52 @@ if (!$schema->hasTable('users')) {
     $schema->create('users', function (Blueprint $t) {
         $t->bigIncrements('id');
         $t->string('email', 190)->unique();
+        $t->string('name', 190)->nullable();
         $t->string('password_hash', 255);
+        $t->enum('role', ['super_admin', 'admin', 'editor', 'viewer'])->default('viewer');
+        $t->boolean('is_active')->default(true);
+        $t->unsignedBigInteger('parent_id')->nullable();
+        $t->unsignedInteger('token_version')->default(1);
+        $t->timestamp('last_login_at')->nullable();
         $t->timestamps();
+
+        $t->foreign('parent_id')->references('id')->on('users')->onDelete('set null');
     });
     echo "Creata tabella: users\n";
+}
+
+// --- users gerarchia (per installazioni preesistenti) ---
+if ($schema->hasTable('users') && !$schema->hasColumn('users', 'role')) {
+    $schema->table('users', function (Blueprint $t) {
+        $t->string('name', 190)->nullable()->after('email');
+        $t->enum('role', ['super_admin', 'admin', 'editor', 'viewer'])->default('viewer')->after('password_hash');
+        $t->boolean('is_active')->default(true)->after('role');
+        $t->unsignedBigInteger('parent_id')->nullable()->after('is_active');
+        $t->unsignedInteger('token_version')->default(1)->after('parent_id');
+        $t->timestamp('last_login_at')->nullable()->after('token_version');
+
+        $t->foreign('parent_id')->references('id')->on('users')->onDelete('set null');
+    });
+    // Promuove automaticamente gli account amministratori preesistenti a super_admin.
+    Capsule::table('users')->update(['role' => 'super_admin', 'is_active' => 1, 'token_version' => 1]);
+    echo "Aggiunte colonne gerarchia utenti a users (account esistenti promossi a super_admin)\n";
+}
+
+// --- password_tokens ---
+// Token monouso (hash SHA-256) per inviti nuovi utenti e recupero password via SMTP.
+if (!$schema->hasTable('password_tokens')) {
+    $schema->create('password_tokens', function (Blueprint $t) {
+        $t->bigIncrements('id');
+        $t->unsignedBigInteger('user_id');
+        $t->char('token_hash', 64)->unique();
+        $t->enum('purpose', ['invite', 'reset'])->default('reset');
+        $t->timestamp('expires_at');
+        $t->timestamp('used_at')->nullable();
+        $t->timestamp('created_at')->useCurrent();
+
+        $t->foreign('user_id')->references('id')->on('users')->onDelete('cascade');
+    });
+    echo "Creata tabella: password_tokens\n";
 }
 
 // --- forms ---

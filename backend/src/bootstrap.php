@@ -11,6 +11,7 @@ use Ecf\Controllers\EmbedController;
 use Ecf\Controllers\FormController;
 use Ecf\Controllers\MailController;
 use Ecf\Controllers\SubmissionController;
+use Ecf\Controllers\UserController;
 use Ecf\Middleware\AdminCorsMiddleware;
 use Ecf\Middleware\ApiKeyMiddleware;
 use Ecf\Middleware\AuthMiddleware;
@@ -56,36 +57,50 @@ return (static function () {
         $group->map(['POST', 'OPTIONS'], '/submit', [EmbedController::class, 'submit']);
     })->add(new CorsOriginMiddleware());
 
-    // --- Auth ---
-    $app->map(['POST', 'OPTIONS'], '/api/auth/login', [AuthController::class, 'login'])
-        ->add(new AdminCorsMiddleware());
+    // --- Auth (pubbliche + profilo autenticato) ---
+    $app->group('/api/auth', function ($group) {
+        $group->map(['POST', 'OPTIONS'], '/login', [AuthController::class, 'login']);
+        $group->map(['POST', 'OPTIONS'], '/forgot-password', [AuthController::class, 'forgotPassword']);
+        $group->map(['POST', 'OPTIONS'], '/reset-password', [AuthController::class, 'resetPassword']);
+        $group->get('/me', [AuthController::class, 'me'])->add(new AuthMiddleware());
+        $group->post('/change-password', [AuthController::class, 'changePassword'])->add(new AuthMiddleware());
+    })->add(new AdminCorsMiddleware());
 
-    // --- Rotte admin (JWT + CORS permissivo) ---
+    // --- Rotte admin form (JWT live + capability RBAC per rotta) ---
     $app->group('/api/forms', function ($group) {
         $group->get('', [FormController::class, 'index']);
-        $group->post('', [FormController::class, 'store']);
+        $group->post('', [FormController::class, 'store'])->add(new AuthMiddleware('edit_forms'));
         $group->post('/preview', [FormController::class, 'preview']);
         $group->get('/{id:[0-9]+}', [FormController::class, 'show']);
-        $group->put('/{id:[0-9]+}', [FormController::class, 'update']);
-        $group->delete('/{id:[0-9]+}', [FormController::class, 'destroy']);
-        $group->post('/{id:[0-9]+}/duplicate', [FormController::class, 'duplicate']);
+        $group->put('/{id:[0-9]+}', [FormController::class, 'update'])->add(new AuthMiddleware('edit_forms'));
+        $group->delete('/{id:[0-9]+}', [FormController::class, 'destroy'])->add(new AuthMiddleware('delete_forms'));
+        $group->post('/{id:[0-9]+}/duplicate', [FormController::class, 'duplicate'])->add(new AuthMiddleware('edit_forms'));
         $group->get('/{id:[0-9]+}/submissions', [SubmissionController::class, 'index']);
         $group->get('/{id:[0-9]+}/submissions/export', [SubmissionController::class, 'export']);
-        $group->post('/{id:[0-9]+}/brevo/test-connection', [BrevoController::class, 'testConnection']);
-        $group->get('/{id:[0-9]+}/brevo/attributes', [BrevoController::class, 'attributes']);
-        $group->post('/{id:[0-9]+}/mail/test', [MailController::class, 'test']);
+        $group->post('/{id:[0-9]+}/brevo/test-connection', [BrevoController::class, 'testConnection'])->add(new AuthMiddleware('publish_forms'));
+        $group->get('/{id:[0-9]+}/brevo/attributes', [BrevoController::class, 'attributes'])->add(new AuthMiddleware('publish_forms'));
+        $group->post('/{id:[0-9]+}/mail/test', [MailController::class, 'test'])->add(new AuthMiddleware('publish_forms'));
     })->add(new AuthMiddleware())->add(new AdminCorsMiddleware());
 
     // Stato configurazione SMTP globale (per banner informativo nell'admin).
     $app->get('/api/mail/status', [MailController::class, 'status'])
         ->add(new AuthMiddleware())->add(new AdminCorsMiddleware());
 
-    // Gestione chiavi API (admin JWT) per l'interfaccia RESTful /api/v1/*.
+    // Gestione utenti con gerarchia RBAC (solo admin e super_admin).
+    $app->group('/api/users', function ($group) {
+        $group->get('', [UserController::class, 'index']);
+        $group->post('', [UserController::class, 'store']);
+        $group->put('/{id:[0-9]+}', [UserController::class, 'update']);
+        $group->post('/{id:[0-9]+}/invite', [UserController::class, 'sendInvite']);
+        $group->delete('/{id:[0-9]+}', [UserController::class, 'destroy']);
+    })->add(new AuthMiddleware('manage_users'))->add(new AdminCorsMiddleware());
+
+    // Gestione chiavi API (riservata a super_admin) per l'interfaccia RESTful /api/v1/*.
     $app->group('/api/api-keys', function ($group) {
         $group->get('', [ApiKeyController::class, 'index']);
         $group->post('', [ApiKeyController::class, 'store']);
         $group->delete('/{id:[0-9]+}', [ApiKeyController::class, 'destroy']);
-    })->add(new AuthMiddleware())->add(new AdminCorsMiddleware());
+    })->add(new AuthMiddleware('manage_api_keys'))->add(new AdminCorsMiddleware());
 
     // --- API RESTful v1 (machine-to-machine / agenti AI, protetta da API Key con scope) ---
     $app->group('/api/v1', function ($group) {

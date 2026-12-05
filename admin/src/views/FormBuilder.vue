@@ -3,6 +3,7 @@ import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import draggable from 'vuedraggable'
 import { api, ApiError } from '../api/client'
+import { useAuth } from '../api/auth'
 import { useToast } from '../composables/useToast'
 import BrevoConfigModal from '../components/BrevoConfigModal.vue'
 import FieldEditor from '../components/FieldEditor.vue'
@@ -13,8 +14,12 @@ import { defaultStyle, hydrateStyle } from '../theme'
 
 const route = useRoute()
 const router = useRouter()
+const { can } = useAuth()
 const toast = useToast()
 const isEdit = computed(() => !!route.params.id)
+const canEdit = computed(() => can('edit_forms'))
+const canPublish = computed(() => can('publish_forms'))
+const canViewSecrets = computed(() => can('view_secrets'))
 
 const form = reactive({
   id: null,
@@ -324,7 +329,7 @@ async function save() {
 function onKeydown(e) {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
     e.preventDefault()
-    if (!saving.value && !loading.value) save()
+    if (canEdit.value && !saving.value && !loading.value) save()
   }
 }
 
@@ -368,6 +373,7 @@ onUnmounted(() => {
           Submission
         </router-link>
         <button
+          v-if="canEdit"
           type="button"
           class="btn"
           :disabled="saving || loading"
@@ -377,6 +383,10 @@ onUnmounted(() => {
           {{ saving ? 'Salvataggio...' : (isEdit ? 'Salva modifiche' : 'Crea form') }}
         </button>
       </div>
+    </div>
+
+    <div v-if="!canEdit" class="alert info small" style="margin-bottom:14px">
+      Stai visualizzando questo form in <strong>sola lettura</strong> (ruolo Viewer). Puoi consultare la configurazione, lo snippet e le submission.
     </div>
 
     <div v-if="loading" class="card muted">Caricamento configurazione form...</div>
@@ -439,7 +449,7 @@ onUnmounted(() => {
                 <button type="button" class="btn small ghost" @click="setAllFieldsExpanded(true)">Espandi tutti</button>
                 <button type="button" class="btn small ghost" @click="setAllFieldsExpanded(false)">Comprimi tutti</button>
               </template>
-              <button type="button" class="btn small" @click="addField">+ Aggiungi campo</button>
+              <button v-if="canEdit" type="button" class="btn small" @click="addField">+ Aggiungi campo</button>
             </div>
           </div>
 
@@ -461,7 +471,7 @@ onUnmounted(() => {
             </template>
           </draggable>
 
-          <div v-if="form.fields.length" style="margin-top:10px">
+          <div v-if="form.fields.length && canEdit" style="margin-top:10px">
             <button type="button" class="btn small secondary" @click="addField">+ Aggiungi campo</button>
           </div>
         </section>
@@ -478,11 +488,14 @@ onUnmounted(() => {
             </div>
             <div class="form-row">
               <label class="field-label">Stato pubblicazione</label>
-              <select v-model="form.status">
+              <select v-model="form.status" :disabled="!canPublish">
                 <option value="draft">Bozza (non pubblico)</option>
                 <option value="active">Attivo (embeddabile)</option>
                 <option value="disabled">Disabilitato</option>
               </select>
+              <p v-if="!canPublish" class="muted small" style="margin:4px 0 0">
+                Solo Admin e Super Admin possono cambiare lo stato di pubblicazione.
+              </p>
             </div>
           </div>
 
@@ -602,7 +615,7 @@ onUnmounted(() => {
               </div>
             </div>
 
-            <div v-if="form.id" class="sub-block">
+            <div v-if="form.id && canPublish" class="sub-block">
               <label class="field-label small">Test configurazione SMTP</label>
               <div class="smtp-test-row">
                 <input v-model="mailTestRecipient" type="email" placeholder="Destinatario test (vuoto = tua email admin)" />
@@ -613,8 +626,11 @@ onUnmounted(() => {
             </div>
           </section>
 
-          <!-- Brevo & reCAPTCHA affiancati su schermi ampi -->
-          <div class="integrations-row">
+          <!-- Brevo & reCAPTCHA affiancati su schermi ampi (solo Admin/Super Admin) -->
+          <div v-if="!canViewSecrets" class="alert info small" style="margin-bottom:0">
+            Le configurazioni con chiavi segrete (Brevo CRM e Google reCAPTCHA v2) sono gestite esclusivamente da Admin e Super Admin e vengono preservate automaticamente al salvataggio.
+          </div>
+          <div v-else class="integrations-row">
             <section class="card">
               <div class="flex between" style="margin-bottom:10px">
                 <h3 style="margin:0">Brevo CRM</h3>

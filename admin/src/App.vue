@@ -1,6 +1,7 @@
 <script setup>
-import { computed, watch } from 'vue'
+import { computed, watch, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { api } from './api/client'
 import { useAuth } from './api/auth'
 import { useTheme } from './composables/useTheme'
 import { useSidebar } from './composables/useSidebar'
@@ -8,13 +9,25 @@ import ToastContainer from './components/ToastContainer.vue'
 import logoPos from './assets/edysma-logo.svg'
 import logoNeg from './assets/edysma-logo-negativo.svg'
 
-const { isAuthenticated, user, logout } = useAuth()
+const { isAuthenticated, user, roleLabel, can, setUser, logout } = useAuth()
 const { theme, cycleTheme } = useTheme()
 const { collapsed, syncForRoute, toggleSidebar } = useSidebar()
 const route = useRoute()
 const router = useRouter()
 
 watch(() => route.name, (name) => syncForRoute(name), { immediate: true })
+
+async function syncProfile() {
+  if (!isAuthenticated.value) return
+  try {
+    const res = await api.get('/api/auth/me')
+    if (res.data) setUser(res.data)
+  } catch {
+    // 401 già gestito dal client (logout + redirect login)
+  }
+}
+
+onMounted(syncProfile)
 
 const isFormsNav = computed(() => ['forms', 'form-edit', 'submissions'].includes(route.name))
 
@@ -71,6 +84,7 @@ function doLogout() {
           <span v-if="!collapsed">Form</span>
         </router-link>
         <router-link
+          v-if="can('edit_forms')"
           :to="{ name: 'form-new' }"
           active-class=""
           exact-active-class=""
@@ -84,20 +98,39 @@ function doLogout() {
           <span v-if="!collapsed">Nuovo form</span>
         </router-link>
 
-        <div v-if="!collapsed" class="ed-group">Integrazioni</div>
-        <router-link
-          :to="{ name: 'api-keys' }"
-          active-class=""
-          exact-active-class=""
-          :aria-current="route.name === 'api-keys' ? 'page' : undefined"
-          :title="collapsed ? 'Chiavi API' : undefined"
-        >
-          <svg class="ed-icon" viewBox="0 0 24 24">
-            <circle cx="8" cy="15" r="4" />
-            <path d="M11 12l9-9M16 7l3 3M19 4l2 2" />
-          </svg>
-          <span v-if="!collapsed">Chiavi API</span>
-        </router-link>
+        <template v-if="can('manage_users') || can('manage_api_keys')">
+          <div v-if="!collapsed" class="ed-group">Amministrazione</div>
+          <router-link
+            v-if="can('manage_users')"
+            :to="{ name: 'users' }"
+            active-class=""
+            exact-active-class=""
+            :aria-current="route.name === 'users' ? 'page' : undefined"
+            :title="collapsed ? 'Utenti' : undefined"
+          >
+            <svg class="ed-icon" viewBox="0 0 24 24">
+              <circle cx="9" cy="8" r="3.5" />
+              <path d="M2.5 20c.6-3.4 3.2-5.5 6.5-5.5s5.9 2.1 6.5 5.5" />
+              <circle cx="17" cy="9" r="2.5" />
+              <path d="M16.5 14.5c2.2.3 4 1.8 4.5 4.5" />
+            </svg>
+            <span v-if="!collapsed">Utenti</span>
+          </router-link>
+          <router-link
+            v-if="can('manage_api_keys')"
+            :to="{ name: 'api-keys' }"
+            active-class=""
+            exact-active-class=""
+            :aria-current="route.name === 'api-keys' ? 'page' : undefined"
+            :title="collapsed ? 'Chiavi API' : undefined"
+          >
+            <svg class="ed-icon" viewBox="0 0 24 24">
+              <circle cx="8" cy="15" r="4" />
+              <path d="M11 12l9-9M16 7l3 3M19 4l2 2" />
+            </svg>
+            <span v-if="!collapsed">Chiavi API</span>
+          </router-link>
+        </template>
       </nav>
 
       <div class="ed-side-footer">
@@ -111,14 +144,31 @@ function doLogout() {
           </button>
 
           <div class="ed-user">
-            <div class="ed-user-email">{{ user?.email }}</div>
-            <button type="button" class="btn small ghost" style="padding:0;height:auto" @click="doLogout">
-              Esci dall'account
-            </button>
+            <div class="ed-user-email">{{ user?.name || user?.email }}</div>
+            <div v-if="roleLabel" style="margin-bottom:8px">
+              <span class="badge info">{{ roleLabel }}</span>
+            </div>
+            <div class="flex" style="gap:12px">
+              <router-link :to="{ name: 'profile' }" class="small" style="font-weight:600">Profilo</router-link>
+              <button type="button" class="btn small ghost" style="padding:0;height:auto" @click="doLogout">
+                Esci
+              </button>
+            </div>
           </div>
         </template>
 
         <template v-else>
+          <router-link
+            :to="{ name: 'profile' }"
+            class="ed-rail-btn"
+            :title="`Profilo (${user?.email || ''})`"
+            aria-label="Profilo"
+          >
+            <svg class="ed-icon" style="width:16px;height:16px" viewBox="0 0 24 24">
+              <circle cx="12" cy="8" r="4" />
+              <path d="M4 20c.8-3.8 4-6 8-6s7.2 2.2 8 6" />
+            </svg>
+          </router-link>
           <button type="button" class="ed-rail-btn" :title="themeLabel" :aria-label="themeLabel" @click="cycleTheme">
             <svg class="ed-icon" style="width:16px;height:16px" viewBox="0 0 24 24">
               <circle cx="12" cy="12" r="4" />

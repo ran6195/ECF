@@ -5,19 +5,65 @@ declare(strict_types=1);
 namespace Ecf\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
+ * Utente del pannello ECF con gerarchia RBAC a 4 livelli (Opzione A — team interno):
+ * super_admin > admin > editor > viewer.
+ *
  * @property int $id
  * @property string $email
+ * @property string|null $name
  * @property string $password_hash
+ * @property string $role
+ * @property bool $is_active
+ * @property int|null $parent_id
+ * @property int $token_version
+ * @property \Carbon\Carbon|null $last_login_at
  */
 class User extends Model
 {
+    public const ROLE_SUPER_ADMIN = 'super_admin';
+    public const ROLE_ADMIN = 'admin';
+    public const ROLE_EDITOR = 'editor';
+    public const ROLE_VIEWER = 'viewer';
+
+    public const ROLES = [
+        self::ROLE_SUPER_ADMIN,
+        self::ROLE_ADMIN,
+        self::ROLE_EDITOR,
+        self::ROLE_VIEWER,
+    ];
+
+    /** @var array<string, int> Ordinamento gerarchico dei ruoli */
+    public const ROLE_RANK = [
+        self::ROLE_VIEWER => 10,
+        self::ROLE_EDITOR => 20,
+        self::ROLE_ADMIN => 30,
+        self::ROLE_SUPER_ADMIN => 40,
+    ];
+
+    /** @var array<string, string> Etichette leggibili per la UI */
+    public const ROLE_LABELS = [
+        self::ROLE_SUPER_ADMIN => 'Super Admin',
+        self::ROLE_ADMIN => 'Admin',
+        self::ROLE_EDITOR => 'Editor',
+        self::ROLE_VIEWER => 'Viewer',
+    ];
+
     protected $table = 'users';
+
+    protected $dateFormat = 'Y-m-d H:i:s';
 
     protected $fillable = [
         'email',
+        'name',
         'password_hash',
+        'role',
+        'is_active',
+        'parent_id',
+        'token_version',
+        'last_login_at',
     ];
 
     // Non esporre mai l'hash nelle serializzazioni JSON.
@@ -25,8 +71,167 @@ class User extends Model
         'password_hash',
     ];
 
+    protected $casts = [
+        'is_active' => 'boolean',
+        'parent_id' => 'integer',
+        'token_version' => 'integer',
+        'last_login_at' => 'datetime',
+    ];
+
+    public function parent(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'parent_id');
+    }
+
     public function verifyPassword(string $plain): bool
     {
-        return password_verify($plain, $this->password_hash);
+        return password_verify($plain, (string) $this->password_hash);
+    }
+
+    public function normalizedRole(): string
+    {
+        $role = (string) ($this->role ?: self::ROLE_VIEWER);
+
+        return array_key_exists($role, self::ROLE_RANK) ? $role : self::ROLE_VIEWER;
+    }
+
+    public function roleRank(?string $role = null): int
+    {
+        $target = $role ?? $this->normalizedRole();
+
+        return self::ROLE_RANK[$target] ?? 0;
+    }
+
+    public function hasAtLeast(string $minRole): bool
+    {
+        return $this->roleRank() >= $this->roleRank($minRole);
+    }
+
+    public function isSuperAdmin(): bool
+    {
+        return $this->normalizedRole() === self::ROLE_SUPER_ADMIN;
+    }
+
+    /** Può accedere alla sezione Utenti e gestire ruoli subordinati. */
+    public function canManageUsers(): bool
+    {
+        return $this->hasAtLeast(self::ROLE_ADMIN);
+    }
+
+    /**
+     * Regola di non-escalation sui ruoli:
+     * - super_admin può assegnare qualunque ruolo (inclusi altri super_admin/admin);
+     * - admin può assegnare solo ruoli strettamente inferiori (editor, viewer);
+     * - editor e viewer non possono gestire utenti.
+     */
+    public function canManageRole(string $targetRole): bool
+    {
+        if (!array_key_exists($targetRole, self::ROLE_RANK)) {
+            return false;
+        }
+        if ($this->isSuperAdmin()) {
+            return true;
+        }
+        if ($this->normalizedRole() === self::ROLE_ADMIN) {
+            return $this->roleRank($targetRole) < $this->roleRank();
+        }
+
+        return false;
+    }
+
+    /**
+     * Verifica se l'attore può modificare/disattivare/eliminare un altro utente.
+     * Nessuno può gestire sé stesso tramite la vista Utenti (usa il profilo).
+     */
+    public function canManageUser(self $target): bool
+    {
+        if ($this->id !== null && $target->id !== null && (int) $this->id === (int) $target->id) {
+            return false;
+        }
+
+        return $this->canManageRole($target->normalizedRole());
+    }
+
+    /** @return string[] Elenco dei ruoli che questo utente può creare/assegnare. */
+    public function assignableRoles(): array
+    {
+        return array_values(array_filter(
+            self::ROLES,
+            fn (string $r) => $this->canManageRole($r)
+        ));
+    }
+
+    public function canEditForms(): bool
+    {
+        return $this->hasAtLeast(self::ROLE_EDITOR);
+    }
+
+    public function canPublishForms(): bool
+    {
+        return $this->hasAtLeast(self::ROLE_ADMIN);
+    }
+
+    public function canDeleteForms(): bool
+    {
+        return $this->hasAtLeast(self::ROLE_ADMIN);
+    }
+
+    public function canViewSecrets(): bool
+    {
+        return $this->hasAtLeast(self::ROLE_ADMIN);
+    }
+
+    public function canManageApiKeys(): bool
+    {
+        return $this->isSuperAdmin();
+    }
+
+    public function hasCapability(string $capability): bool
+    {
+        return (bool) ($this->capabilities()[$capability] ?? false);
+    }
+
+    /**
+     * Mappa delle capability esposte alla SPA Vue (così la UI nasconde le azioni non ammesse,
+     * mentre il backend resta sempre l'unica autorità).
+     *
+     * @return array<string, bool>
+     */
+    public function capabilities(): array
+    {
+        return [
+            'view_forms' => true,
+            'view_submissions' => true,
+            'edit_forms' => $this->canEditForms(),
+            'publish_forms' => $this->canPublishForms(),
+            'delete_forms' => $this->canDeleteForms(),
+            'view_secrets' => $this->canViewSecrets(),
+            'manage_users' => $this->canManageUsers(),
+            'manage_api_keys' => $this->canManageApiKeys(),
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    public function toPublicArray(bool $includeCapabilities = false): array
+    {
+        $role = $this->normalizedRole();
+        $data = [
+            'id' => $this->id,
+            'email' => $this->email,
+            'name' => $this->name,
+            'role' => $role,
+            'role_label' => self::ROLE_LABELS[$role] ?? $role,
+            'is_active' => (bool) $this->is_active,
+            'parent_id' => $this->parent_id,
+            'last_login_at' => optional($this->last_login_at)->toDateTimeString(),
+            'created_at' => optional($this->created_at)->toDateTimeString(),
+        ];
+
+        if ($includeCapabilities) {
+            $data['capabilities'] = $this->capabilities();
+            $data['assignable_roles'] = $this->assignableRoles();
+        }
+
+        return $data;
     }
 }

@@ -50,6 +50,8 @@ Le rotte stanno tutte in `backend/src/bootstrap.php`. Il dettaglio form viaggia 
 
 Per automazioni e agenti AI è esposta un'interfaccia RESTful dedicata sotto `/api/v1/*` (`ApiV1Controller`, `FormDefinitionService`, `ApiSchemaService`): autenticata via API Key con scope granulari (`ApiKeyMiddleware`, gestite dall'admin in `/api/api-keys`), con validazione **strict** (nessuno scarto silenzioso), `PATCH` parziale, `Idempotency-Key`, segreti sempre mascherati in lettura e discovery dinamica su `GET /api/v1/schema` e `GET /api/v1/openapi.json`.
 
+Il pannello admin implementa una gerarchia utenti a 4 ruoli (`super_admin > admin > editor > viewer`, Opzione A — team interno) in `User` + `UserController` + `AuthMiddleware`: `AuthMiddleware` verifica live su DB `is_active` e `token_version` (revoca immediata su cambio ruolo/password/disattivazione) e applica le capability per rotta; `UserController` garantisce non-escalation e protezione dell'ultimo `super_admin` attivo.
+
 ## Modifiche che toccano più file
 
 **Aggiungere un tipo di campo** — vanno allineati tutti:

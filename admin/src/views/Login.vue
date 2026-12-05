@@ -7,10 +7,12 @@ import { useToast } from '../composables/useToast'
 import logoPos from '../assets/edysma-logo.svg'
 import logoNeg from '../assets/edysma-logo-negativo.svg'
 
-const email = ref('admin@edysma.test')
+const email = ref('')
 const password = ref('')
 const error = ref('')
 const loading = ref(false)
+const forgotMode = ref(false)
+const forgotSent = ref('')
 
 const router = useRouter()
 const { setSession } = useAuth()
@@ -20,15 +22,27 @@ async function submit() {
   error.value = ''
   loading.value = true
   try {
-    const res = await api.post('/api/auth/login', { email: email.value, password: password.value })
-    setSession(res.data.token, res.data.user)
-    toast.success('Accesso effettuato.')
-    router.push({ name: 'forms' })
+    if (forgotMode.value) {
+      const res = await api.post('/api/auth/forgot-password', { email: email.value })
+      forgotSent.value = res.message || 'Se l\'email è registrata, riceverai un link di recupero.'
+      toast.success('Richiesta inviata.')
+    } else {
+      const res = await api.post('/api/auth/login', { email: email.value, password: password.value })
+      setSession(res.data.token, res.data.user)
+      toast.success('Accesso effettuato.')
+      router.push({ name: 'forms' })
+    }
   } catch (e) {
-    error.value = e.message || 'Login fallito.'
+    error.value = e.message || (forgotMode.value ? 'Impossibile inviare il link.' : 'Login fallito.')
   } finally {
     loading.value = false
   }
+}
+
+function toggleForgot() {
+  forgotMode.value = !forgotMode.value
+  error.value = ''
+  forgotSent.value = ''
 }
 </script>
 
@@ -41,23 +55,32 @@ async function submit() {
         <small>ECF · Centralized Forms</small>
       </div>
 
-      <h1>Accesso amministrazione</h1>
-      <p class="muted small" style="margin:4px 0 18px">Inserisci le credenziali per gestire i form.</p>
+      <h1>{{ forgotMode ? 'Recupero password' : 'Accesso amministrazione' }}</h1>
+      <p class="muted small" style="margin:4px 0 18px">
+        {{ forgotMode ? 'Inserisci la tua email per ricevere un link di reimpostazione.' : 'Inserisci le credenziali per gestire i form.' }}
+      </p>
 
       <div v-if="error" class="alert error small">{{ error }}</div>
+      <div v-if="forgotSent" class="alert success small">{{ forgotSent }}</div>
 
       <div class="form-row">
         <label class="field-label" for="login-email">Email</label>
-        <input id="login-email" v-model="email" type="email" required autocomplete="username" />
+        <input id="login-email" v-model="email" type="email" required autocomplete="username" placeholder="nome@edysma.com" />
       </div>
-      <div class="form-row">
+      <div v-if="!forgotMode" class="form-row">
         <label class="field-label" for="login-password">Password</label>
         <input id="login-password" v-model="password" type="password" required autocomplete="current-password" />
       </div>
 
       <button class="btn" type="submit" :disabled="loading" style="width:100%;margin-top:4px">
-        {{ loading ? 'Accesso...' : 'Accedi' }}
+        {{ loading ? 'Attendere...' : (forgotMode ? 'Invia link di recupero' : 'Accedi') }}
       </button>
+
+      <div style="margin-top:14px;text-align:center">
+        <button type="button" class="btn small ghost" @click="toggleForgot">
+          {{ forgotMode ? '← Torna al login' : 'Password dimenticata?' }}
+        </button>
+      </div>
     </form>
   </div>
 </template>

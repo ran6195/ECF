@@ -1,13 +1,16 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
-import { getToken } from '../api/auth'
+import { getToken, hasCapability } from '../api/auth'
 
 const routes = [
   { path: '/login', name: 'login', component: () => import('../views/Login.vue'), meta: { public: true } },
+  { path: '/reset-password', name: 'reset-password', component: () => import('../views/ResetPassword.vue'), meta: { public: true } },
   { path: '/', name: 'forms', component: () => import('../views/FormsList.vue') },
-  { path: '/forms/new', name: 'form-new', component: () => import('../views/FormBuilder.vue') },
+  { path: '/forms/new', name: 'form-new', component: () => import('../views/FormBuilder.vue'), meta: { capability: 'edit_forms' } },
   { path: '/forms/:id', name: 'form-edit', component: () => import('../views/FormBuilder.vue'), props: true },
   { path: '/forms/:id/submissions', name: 'submissions', component: () => import('../views/Submissions.vue'), props: true },
-  { path: '/api-keys', name: 'api-keys', component: () => import('../views/ApiKeys.vue') },
+  { path: '/users', name: 'users', component: () => import('../views/Users.vue'), meta: { capability: 'manage_users' } },
+  { path: '/api-keys', name: 'api-keys', component: () => import('../views/ApiKeys.vue'), meta: { capability: 'manage_api_keys' } },
+  { path: '/profile', name: 'profile', component: () => import('../views/Profile.vue') },
 ]
 
 const router = createRouter({
@@ -15,12 +18,15 @@ const router = createRouter({
   routes,
 })
 
-// Guard: blocca le rotte private se non autenticati.
+// Guard: blocca le rotte private se non autenticati e verifica eventuali capability RBAC.
 router.beforeEach((to) => {
   if (!to.meta.public && !getToken()) {
     return { name: 'login' }
   }
   if (to.name === 'login' && getToken()) {
+    return { name: 'forms' }
+  }
+  if (to.meta.capability && !hasCapability(to.meta.capability)) {
     return { name: 'forms' }
   }
 })

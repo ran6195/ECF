@@ -2,9 +2,11 @@
 import { ref, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { api } from '../api/client'
+import { useAuth } from '../api/auth'
 import { useToast } from '../composables/useToast'
 
 const route = useRoute()
+const { can } = useAuth()
 const toast = useToast()
 const formId = route.params.id
 
@@ -68,7 +70,9 @@ onMounted(() => load(1))
       </div>
       <div class="flex wrap">
         <button class="btn secondary" type="button" @click="exportCsv">Esporta CSV</button>
-        <router-link class="btn secondary" :to="{ name: 'form-edit', params: { id: formId } }">Modifica form</router-link>
+        <router-link class="btn secondary" :to="{ name: 'form-edit', params: { id: formId } }">
+          {{ can('edit_forms') ? 'Modifica form' : 'Dettaglio form' }}
+        </router-link>
         <router-link class="btn secondary" :to="{ name: 'forms' }">← Form</router-link>
       </div>
     </div>

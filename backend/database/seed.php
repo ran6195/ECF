@@ -31,9 +31,15 @@ $password = Env::get('ADMIN_PASSWORD', 'password');
 
 $user = User::updateOrCreate(
     ['email' => $email],
-    ['password_hash' => password_hash($password, PASSWORD_DEFAULT)]
+    [
+        'name' => 'Amministratore',
+        'password_hash' => password_hash($password, PASSWORD_DEFAULT),
+        'role' => User::ROLE_SUPER_ADMIN,
+        'is_active' => true,
+        'token_version' => 1,
+    ]
 );
-echo "Admin pronto: {$user->email}\n";
+echo "Super Admin pronto: {$user->email}\n";
 
 // --- Form "Contatti" ---
 $form = Form::firstOrCreate(

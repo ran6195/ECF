@@ -106,3 +106,6 @@ applicare **una volta** via phpMyAdmin, in ordine:
   `forms.autoresponder_*` e le colonne di esito invio su `submissions`.
 - `2026-12-05-add-api-v1-keys.sql` — aggiunge `api_keys` e `api_idempotency_keys`
   per l'API RESTful v1 (`/api/v1/*`, chiavi API con scope e idempotenza).
+- `2026-12-05-add-users-hierarchy.sql` — estende `users` con gerarchia a 4 ruoli
+  (`super_admin`, `admin`, `editor`, `viewer`), `is_active`, `parent_id`, `token_version`
+  (promuovendo gli account esistenti a `super_admin`) e crea `password_tokens`.
