@@ -1,13 +1,15 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, watch, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { api } from '../api/client'
 import { useAuth } from '../api/auth'
 import { useToast } from '../composables/useToast'
+import { useSubmissionsLive } from '../composables/useSubmissionsLive'
 
 const route = useRoute()
 const { can } = useAuth()
 const toast = useToast()
+const live = useSubmissionsLive()
 const formId = route.params.id
 
 const items = ref([])
@@ -19,8 +21,8 @@ const brevoEnabled = ref(false)
 const notifyEnabled = ref(false)
 const autoresponderEnabled = ref(false)
 
-async function load(page = 1) {
-  loading.value = true
+async function load(page = 1, { silent = false } = {}) {
+  if (!silent) loading.value = true
   try {
     const res = await api.get(`/api/forms/${formId}/submissions?page=${page}&per_page=20`)
     items.value = res.data.items
@@ -30,9 +32,9 @@ async function load(page = 1) {
     notifyEnabled.value = !!res.data.notify_enabled
     autoresponderEnabled.value = !!res.data.autoresponder_enabled
   } catch (e) {
-    toast.error(e.message || 'Errore nel caricamento delle submission.')
+    if (!silent) toast.error(e.message || 'Errore nel caricamento delle submission.')
   } finally {
-    loading.value = false
+    if (!silent) loading.value = false
   }
 }
 
@@ -58,6 +60,16 @@ async function exportCsv() {
   }
 }
 
+watch(() => live.liveTick.value, () => {
+  if (
+    can('view_all_submissions') &&
+    pagination.value.page === 1 &&
+    live.lastEventFormIds.value.includes(Number(formId))
+  ) {
+    load(1, { silent: true })
+  }
+})
+
 onMounted(() => load(1))
 </script>
 
@@ -69,6 +81,16 @@ onMounted(() => load(1))
         <p>{{ pagination.total }} invii registrati per il form #{{ formId }}.</p>
       </div>
       <div class="flex wrap">
+        <button
+          v-if="can('view_all_submissions')"
+          type="button"
+          class="btn secondary live-btn"
+          :title="live.liveEnabled.value ? 'Aggiornamento automatico ogni 10s attivo' : 'Aggiornamento automatico in pausa'"
+          @click="live.toggleLive()"
+        >
+          <span class="live-dot" :class="{ active: live.liveEnabled.value }"></span>
+          {{ live.liveEnabled.value ? 'Live (10s)' : 'Live in pausa' }}
+        </button>
         <button class="btn secondary" type="button" @click="exportCsv">Esporta CSV</button>
         <router-link class="btn secondary" :to="{ name: 'form-edit', params: { id: formId } }">
           {{ can('edit_forms') ? 'Modifica form' : 'Dettaglio form' }}
@@ -98,7 +120,7 @@ onMounted(() => load(1))
             </tr>
           </thead>
           <tbody>
-            <tr v-for="s in items" :key="s.id">
+            <tr v-for="s in items" :key="s.id" :class="{ 'is-new': live.recentIds.has(s.id) }">
               <td><code>{{ s.id }}</code></td>
               <td v-for="f in fields" :key="f.key">{{ cell(s.payload, f.key) }}</td>
               <td v-if="brevoEnabled">
@@ -188,4 +210,9 @@ onMounted(() => load(1))
 .icon-btn { padding: 4px 6px; }
 .status-box { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--ed-line); display: flex; flex-direction: column; gap: 4px; }
 .err-text { color: var(--ed-high); }
+tr.is-new td { background: var(--ed-brand-soft); transition: background 1.2s ease; }
+.live-btn { gap: 7px; }
+.live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ed-faint); display: inline-block; }
+.live-dot.active { background: var(--ed-ok); box-shadow: 0 0 0 3px var(--ed-ok-bg); animation: ed-pulse 2s ease-in-out infinite; }
+@keyframes ed-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
 </style>

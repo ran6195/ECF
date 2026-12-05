@@ -14,6 +14,50 @@ use Psr\Http\Message\ServerRequestInterface as Request;
 final class SubmissionController
 {
     /**
+     * GET /api/submissions/latest?since_id= → polling leggero (10s) per admin/super_admin.
+     * Esegue un controllo O(1) su MAX(id) e carica dettagli solo se esistono nuovi invii.
+     */
+    public function latest(Request $request, Response7 $response): Response7
+    {
+        $query = $request->getQueryParams();
+        $sinceId = isset($query['since_id']) && ctype_digit((string) $query['since_id'])
+            ? (int) $query['since_id']
+            : 0;
+
+        $latestId = (int) (Submission::max('id') ?? 0);
+
+        if ($sinceId <= 0 || $latestId <= $sinceId) {
+            return Response::success($response, [
+                'latest_id' => $latestId,
+                'new_count' => 0,
+                'items' => [],
+            ]);
+        }
+
+        $newQuery = Submission::where('id', '>', $sinceId);
+        $newCount = (clone $newQuery)->count();
+
+        $items = $newQuery
+            ->with('form:id,name')
+            ->orderByDesc('id')
+            ->limit(5)
+            ->get()
+            ->map(fn (Submission $s) => [
+                'id' => $s->id,
+                'form_id' => $s->form_id,
+                'form_name' => $s->form?->name ?? "Form #{$s->form_id}",
+                'created_at' => optional($s->created_at)->toDateTimeString(),
+            ])
+            ->values();
+
+        return Response::success($response, [
+            'latest_id' => $latestId,
+            'new_count' => $newCount,
+            'items' => $items,
+        ]);
+    }
+
+    /**
      * GET /api/submissions → tutte le submission di tutti i form, filtrabili e paginabili.
      * Accessibile solo a super_admin e admin (capability: view_all_submissions).
      *

@@ -89,6 +89,7 @@ return (static function () {
     // Tutte le submission trasversali ai form (filtrabili e paginabili; solo admin e super_admin).
     $app->group('/api/submissions', function ($group) {
         $group->get('', [SubmissionController::class, 'all']);
+        $group->get('/latest', [SubmissionController::class, 'latest']);
         $group->get('/export', [SubmissionController::class, 'exportAll']);
     })->add(new AuthMiddleware('view_all_submissions'))->add(new AdminCorsMiddleware());
 

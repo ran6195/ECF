@@ -1,10 +1,11 @@
 <script setup>
-import { computed, watch, onMounted } from 'vue'
+import { computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from './api/client'
 import { useAuth } from './api/auth'
 import { useTheme } from './composables/useTheme'
 import { useSidebar } from './composables/useSidebar'
+import { useSubmissionsLive } from './composables/useSubmissionsLive'
 import ToastContainer from './components/ToastContainer.vue'
 import logoPos from './assets/edysma-logo.svg'
 import logoNeg from './assets/edysma-logo-negativo.svg'
@@ -12,10 +13,26 @@ import logoNeg from './assets/edysma-logo-negativo.svg'
 const { isAuthenticated, user, roleLabel, can, setUser, logout } = useAuth()
 const { theme, cycleTheme } = useTheme()
 const { collapsed, syncForRoute, toggleSidebar } = useSidebar()
+const live = useSubmissionsLive()
 const route = useRoute()
 const router = useRouter()
 
-watch(() => route.name, (name) => syncForRoute(name), { immediate: true })
+watch(() => route.name, (name) => {
+  syncForRoute(name)
+  if (name === 'all-submissions') live.clearUnread()
+}, { immediate: true })
+
+// Avvia il polling live ogni 10s solo quando l'utente autenticato è admin/super_admin.
+watch(
+  () => isAuthenticated.value && can('view_all_submissions'),
+  (enabled) => {
+    if (enabled) live.start(() => route.name === 'all-submissions')
+    else live.stop()
+  },
+  { immediate: true }
+)
+
+onUnmounted(() => live.stop())
 
 async function syncProfile() {
   if (!isAuthenticated.value) return
@@ -103,13 +120,19 @@ function doLogout() {
           active-class=""
           exact-active-class=""
           :aria-current="route.name === 'all-submissions' ? 'page' : undefined"
-          :title="collapsed ? 'Tutte le submission' : undefined"
+          :title="collapsed ? (live.unreadCount.value ? `Tutte le submission (${live.unreadCount.value} nuove)` : 'Tutte le submission') : undefined"
+          style="position:relative"
         >
           <svg class="ed-icon" viewBox="0 0 24 24">
             <path d="M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z" />
             <path d="M3 13h5l2 3h4l2-3h5" />
           </svg>
           <span v-if="!collapsed">Submission</span>
+          <span
+            v-if="live.unreadCount.value > 0"
+            class="nav-unread"
+            :class="{ 'is-rail': collapsed }"
+          >{{ live.unreadCount.value > 99 ? '99+' : live.unreadCount.value }}</span>
         </router-link>
 
         <template v-if="can('manage_users') || can('manage_api_keys')">

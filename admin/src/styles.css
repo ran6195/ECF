@@ -310,6 +310,31 @@ code {
 .ed-nav a.router-link-active svg,
 .ed-nav a[aria-current="page"] svg { color: var(--ed-brand); }
 
+.nav-unread {
+  margin-left: auto;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: var(--ed-r-pill);
+  background: var(--ed-brand);
+  color: var(--ed-on-brand);
+  font-size: 11px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+.nav-unread.is-rail {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  font-size: 10px;
+}
+
 .ed-side-footer {
   margin-top: auto;
   border-top: 1px solid var(--ed-line);

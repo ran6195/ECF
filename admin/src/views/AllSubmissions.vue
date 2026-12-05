@@ -2,8 +2,10 @@
 import { ref, reactive, computed, watch, onMounted } from 'vue'
 import { api } from '../api/client'
 import { useToast } from '../composables/useToast'
+import { useSubmissionsLive } from '../composables/useSubmissionsLive'
 
 const toast = useToast()
+const live = useSubmissionsLive()
 
 const items = ref([])
 const forms = ref([])
@@ -42,8 +44,8 @@ function buildQueryParams(page = 1, includePaging = true) {
   return params.toString()
 }
 
-async function load(page = 1) {
-  loading.value = true
+async function load(page = 1, { silent = false } = {}) {
+  if (!silent) loading.value = true
   try {
     const qs = buildQueryParams(page, true)
     const res = await api.get(`/api/submissions?${qs}`)
@@ -52,10 +54,13 @@ async function load(page = 1) {
     if (Array.isArray(res.data.forms)) {
       forms.value = res.data.forms
     }
+    if (page === 1 && !hasActiveFilters.value && items.value[0]?.id) {
+      live.syncLatestId(items.value[0].id)
+    }
   } catch (e) {
-    toast.error(e.message || 'Errore nel caricamento delle submission.')
+    if (!silent) toast.error(e.message || 'Errore nel caricamento delle submission.')
   } finally {
-    loading.value = false
+    if (!silent) loading.value = false
   }
 }
 
@@ -133,7 +138,17 @@ const pageNumbers = computed(() => {
   return out
 })
 
-onMounted(() => load(1))
+// Quando il polling rileva nuove submission, aggiorna silenziosamente la tabella se siamo a pagina 1.
+watch(() => live.liveTick.value, () => {
+  if (pagination.value.page === 1) {
+    load(1, { silent: true })
+  }
+})
+
+onMounted(() => {
+  live.clearUnread()
+  load(1)
+})
 </script>
 
 <template>
@@ -144,6 +159,16 @@ onMounted(() => load(1))
         <p>Vista aggregata di tutti gli invii ricevuti dai form, con filtri per form, periodo, testo ed esito integrazioni.</p>
       </div>
       <div class="flex wrap">
+        <button
+          type="button"
+          class="btn secondary live-btn"
+          :class="{ 'is-live': live.liveEnabled.value }"
+          :title="live.liveEnabled.value ? 'Aggiornamento automatico ogni 10 secondi attivo (clicca per mettere in pausa)' : 'Aggiornamento automatico in pausa (clicca per riattivare)'"
+          @click="live.toggleLive()"
+        >
+          <span class="live-dot" :class="{ active: live.liveEnabled.value }"></span>
+          {{ live.liveEnabled.value ? 'Live (10s)' : 'Live in pausa' }}
+        </button>
         <button type="button" class="btn secondary" @click="load(pagination.page)" :disabled="loading">Aggiorna</button>
         <button type="button" class="btn" @click="exportCsv">Esporta CSV</button>
       </div>
@@ -237,7 +262,7 @@ onMounted(() => load(1))
             </tr>
           </thead>
           <tbody>
-            <tr v-for="s in items" :key="s.id">
+            <tr v-for="s in items" :key="s.id" :class="{ 'is-new': live.recentIds.has(s.id) }">
               <td><code>{{ s.id }}</code></td>
               <td style="white-space:nowrap">
                 <router-link
@@ -425,6 +450,24 @@ onMounted(() => load(1))
 .icon-btn { padding: 4px 6px; }
 .status-box { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--ed-line); display: flex; flex-direction: column; gap: 4px; }
 .err-text { color: var(--ed-high); }
+tr.is-new td { background: var(--ed-brand-soft); transition: background 1.2s ease; }
+.live-btn { gap: 7px; }
+.live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ed-faint);
+  display: inline-block;
+}
+.live-dot.active {
+  background: var(--ed-ok);
+  box-shadow: 0 0 0 3px var(--ed-ok-bg);
+  animation: ed-pulse 2s ease-in-out infinite;
+}
+@keyframes ed-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .45; }
+}
 
 @media (max-width: 1100px) {
   .filters-grid {
