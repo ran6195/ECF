@@ -198,17 +198,19 @@ function onGoogleFontChange(name) {
 </template>
 
 <style scoped>
-.color-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.color-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .color-item { display: flex; flex-direction: column; gap: 4px; }
-.color-row { display: flex; gap: 8px; align-items: center; }
-.color-swatch { width: 42px; height: 38px; padding: 2px; border: 1px solid var(--border); border-radius: 8px; cursor: pointer; background: #fff; }
-.color-hex { flex: 1; font-family: monospace; text-transform: lowercase; }
-.css-area { font-family: monospace; font-size: .82rem; }
+.color-row { display: flex; gap: 6px; align-items: center; }
+.color-swatch { width: 38px; height: 35px; padding: 2px; border: 1px solid var(--ed-line); border-radius: var(--ed-r-md); cursor: pointer; background: var(--ed-surface); flex: none; }
+.color-hex { flex: 1; font-family: var(--ed-mono); text-transform: lowercase; }
+.css-area { font-family: var(--ed-mono); font-size: 12.5px; }
 .checkbox-row { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .checkbox-row input { margin: 0; }
-.align-group { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
-.align-btn { padding: 7px 16px; font-size: .9rem; background: #fff; border: 0; border-right: 1px solid var(--border); cursor: pointer; color: var(--text, #1f2937); }
+.align-group { display: inline-flex; border: 1px solid var(--ed-line); border-radius: var(--ed-r-md); overflow: hidden; }
+.align-btn { padding: 6px 14px; font-size: 13px; font-weight: 600; background: var(--ed-surface); border: 0; border-right: 1px solid var(--ed-line); cursor: pointer; color: var(--ed-fg); font-family: var(--ed-font); }
 .align-btn:last-child { border-right: 0; }
-.align-btn.active { background: var(--primary, #4f46e5); color: #fff; }
-@media (max-width: 600px) { .color-grid { grid-template-columns: 1fr; } }
+.align-btn:hover { background: var(--ed-line-soft); }
+.align-btn.active { background: var(--ed-brand); color: var(--ed-on-brand); }
+@media (max-width: 720px) { .color-grid { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 480px) { .color-grid { grid-template-columns: 1fr; } }
 </style>

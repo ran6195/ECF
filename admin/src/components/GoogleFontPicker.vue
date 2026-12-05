@@ -75,17 +75,18 @@ function onBlur() {
 <style scoped>
 .font-picker { position: relative; }
 .font-picker-list {
-  position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; right: 0;
+  position: absolute; z-index: 40; top: calc(100% + 4px); left: 0; right: 0;
   max-height: 260px; overflow-y: auto;
-  background: #fff; border: 1px solid var(--border); border-radius: 8px;
-  box-shadow: 0 8px 24px rgba(15, 23, 42, .12);
+  background: var(--ed-surface); border: 1px solid var(--ed-line); border-radius: var(--ed-r-md);
+  box-shadow: var(--ed-shadow-pop);
   padding: 6px;
 }
 .font-picker-item {
   display: block; width: 100%; text-align: left; background: none; border: 0;
-  padding: 7px 10px; border-radius: 6px; cursor: pointer; font-size: .9rem; color: var(--text);
+  padding: 7px 10px; border-radius: var(--ed-r-sm); cursor: pointer; font-size: 13.5px; color: var(--ed-fg);
+  font-family: var(--ed-font);
 }
-.font-picker-item:hover { background: #f1f5f9; }
-.font-picker-item.active { background: #eef2ff; color: var(--primary); font-weight: 600; }
-.font-picker-hint { margin: 4px 10px; font-size: .78rem; color: var(--muted); }
+.font-picker-item:hover { background: var(--ed-line-soft); }
+.font-picker-item.active { background: var(--ed-brand-soft); color: var(--ed-brand); font-weight: 700; }
+.font-picker-hint { margin: 4px 10px; font-size: 12px; color: var(--ed-muted); }
 </style>

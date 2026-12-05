@@ -1,12 +1,14 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import { api } from '../api/client'
+import { useToast } from '../composables/useToast'
+
+const toast = useToast()
 
 const keys = ref([])
 const availableScopes = ref({})
 const loading = ref(true)
 const creating = ref(false)
-const error = ref('')
 const copied = ref('')
 
 // Form creazione nuova chiave
@@ -37,7 +39,6 @@ const curlExample = computed(() => {
 
 async function load() {
   loading.value = true
-  error.value = ''
   try {
     const res = await api.get('/api/api-keys')
     keys.value = res.data.items || []
@@ -46,7 +47,7 @@ async function load() {
       selectedScopes.value = [...res.data.default_scopes]
     }
   } catch (e) {
-    error.value = e.message
+    toast.error(e.message || 'Errore nel caricamento delle chiavi API.')
   } finally {
     loading.value = false
   }
@@ -62,13 +63,12 @@ function toggleScope(scope) {
 }
 
 async function createKey() {
-  error.value = ''
   if (!name.value.trim()) {
-    error.value = 'Inserisci un nome per identificare la chiave API.'
+    toast.warning('Inserisci un nome per identificare la chiave API.')
     return
   }
   if (!selectedScopes.value.length) {
-    error.value = 'Seleziona almeno uno scope.'
+    toast.warning('Seleziona almeno uno scope.')
     return
   }
 
@@ -86,9 +86,10 @@ async function createKey() {
     createdKey.value = res.data
     name.value = ''
     expiresInDays.value = ''
+    toast.success('Chiave API creata. Copiala subito: non sarà più mostrabile in seguito.')
     await load()
   } catch (e) {
-    error.value = e.message
+    toast.error(e.message || 'Impossibile creare la chiave API.')
   } finally {
     creating.value = false
   }
@@ -98,12 +99,12 @@ async function revokeKey(item) {
   if (!confirm(`Revocare la chiave "${item.name}" (${item.key_prefix}...)? Le chiamate con questa chiave verranno subito bloccate.`)) {
     return
   }
-  error.value = ''
   try {
     await api.del(`/api/api-keys/${item.id}`)
+    toast.success(`Chiave "${item.name}" revocata.`)
     await load()
   } catch (e) {
-    error.value = e.message
+    toast.error(e.message || 'Impossibile revocare la chiave.')
   }
 }
 
@@ -111,12 +112,12 @@ async function purgeKey(item) {
   if (!confirm(`Eliminare definitivamente dalla lista la chiave revocata "${item.name}"?`)) {
     return
   }
-  error.value = ''
   try {
     await api.del(`/api/api-keys/${item.id}?purge=1`)
+    toast.success(`Chiave "${item.name}" eliminata dalla lista.`)
     await load()
   } catch (e) {
-    error.value = e.message
+    toast.error(e.message || 'Impossibile eliminare la chiave.')
   }
 }
 
@@ -124,18 +125,19 @@ async function copyText(text, label) {
   try {
     await navigator.clipboard.writeText(text)
     copied.value = label
+    toast.success(label === 'token' ? 'Chiave API copiata negli appunti.' : 'Comando curl copiato negli appunti.')
     setTimeout(() => {
       if (copied.value === label) copied.value = ''
     }, 2000)
   } catch {
-    error.value = 'Impossibile copiare negli appunti.'
+    toast.error('Impossibile copiare negli appunti.')
   }
 }
 
 function keyStatus(item) {
-  if (item.revoked_at) return { label: 'revocata', cls: 'disabled' }
-  if (!item.active) return { label: 'scaduta', cls: 'draft' }
-  return { label: 'attiva', cls: 'active' }
+  if (item.revoked_at) return { label: 'Revocata', cls: 'disabled' }
+  if (!item.active) return { label: 'Scaduta', cls: 'draft' }
+  return { label: 'Attiva', cls: 'active' }
 }
 
 onMounted(load)
@@ -143,34 +145,30 @@ onMounted(load)
 
 <template>
   <div class="container">
-    <div class="flex between" style="margin-bottom:18px">
+    <div class="page-head">
       <div>
-        <h1 style="margin:0">Chiavi API (v1)</h1>
-        <p class="muted small" style="margin:4px 0 0">
-          Accesso RESTful per agenti AI e automazioni. Ogni chiave ha permessi granulari (scope) ed è revocabile in qualsiasi momento.
-        </p>
+        <h1>Chiavi API (v1)</h1>
+        <p>Accesso RESTful per agenti AI e automazioni, con permessi granulari (scope) e revoca immediata.</p>
       </div>
-      <div class="flex">
+      <div class="flex wrap">
         <a :href="schemaUrl" target="_blank" rel="noopener" class="btn small secondary">Schema AI</a>
         <a :href="openApiUrl" target="_blank" rel="noopener" class="btn small secondary">OpenAPI 3.1</a>
       </div>
     </div>
 
-    <div v-if="error" class="alert error">{{ error }}</div>
-
     <!-- Token appena generato (mostrato una sola volta) -->
     <div v-if="createdKey" class="card reveal-card">
-      <div class="flex between" style="margin-bottom:10px">
-        <strong style="color:#065f46">Chiave API creata: {{ createdKey.name }}</strong>
-        <button class="btn small ghost" @click="createdKey = null">Chiudi</button>
+      <div class="flex between" style="margin-bottom:8px">
+        <strong style="color:var(--ed-ok)">Chiave API creata: {{ createdKey.name }}</strong>
+        <button class="btn small ghost" type="button" @click="createdKey = null">Chiudi</button>
       </div>
-      <p class="small" style="margin:0 0 10px; color:#065f46">
+      <p class="small" style="margin:0 0 10px; color:var(--ed-ok)">
         Copia questa chiave adesso: per sicurezza è salvata solo come hash e <strong>non potrà più essere visualizzata</strong>.
       </p>
 
-      <div class="flex" style="margin-bottom:14px">
+      <div class="flex wrap" style="margin-bottom:14px">
         <code class="snippet" style="flex:1; margin:0">{{ createdKey.token }}</code>
-        <button class="btn small" @click="copyText(createdKey.token, 'token')">
+        <button class="btn small" type="button" @click="copyText(createdKey.token, 'token')">
           {{ copied === 'token' ? 'Copiata!' : 'Copia chiave' }}
         </button>
       </div>
@@ -178,7 +176,7 @@ onMounted(load)
       <div class="small muted" style="margin-bottom:6px">Esempio rapido di chiamata:</div>
       <code class="snippet">{{ curlExample }}</code>
       <div style="margin-top:8px">
-        <button class="btn small secondary" @click="copyText(curlExample, 'curl')">
+        <button class="btn small secondary" type="button" @click="copyText(curlExample, 'curl')">
           {{ copied === 'curl' ? 'Copiato!' : 'Copia comando curl' }}
         </button>
       </div>
@@ -186,7 +184,7 @@ onMounted(load)
 
     <!-- Form creazione nuova chiave -->
     <div class="card">
-      <h2 style="margin:0 0 14px; font-size:1.05rem">Genera nuova chiave API</h2>
+      <h2 style="margin:0 0 14px; font-size:16px">Genera nuova chiave API</h2>
 
       <form @submit.prevent="createKey">
         <div class="grid-2">
@@ -230,13 +228,13 @@ onMounted(load)
               />
               <div>
                 <code>{{ scope }}</code>
-                <div class="muted small">{{ desc }}</div>
+                <div class="muted small" style="margin-top:2px">{{ desc }}</div>
               </div>
             </label>
           </div>
         </div>
 
-        <div class="flex between" style="margin-top:10px">
+        <div class="flex between wrap" style="margin-top:10px">
           <span class="muted small">
             Consiglio: lascia disattivato <code>forms:publish</code> se vuoi rivedere i form creati dall'AI prima di attivarli.
           </span>
@@ -248,68 +246,74 @@ onMounted(load)
     </div>
 
     <!-- Lista chiavi esistenti -->
-    <div class="card">
-      <h2 style="margin:0 0 14px; font-size:1.05rem">Chiavi configurate</h2>
+    <div class="card" style="padding:0;overflow:hidden">
+      <div style="padding:16px 20px 12px">
+        <h2 style="margin:0; font-size:16px">Chiavi configurate</h2>
+      </div>
 
-      <div v-if="loading" class="muted">Caricamento...</div>
-      <div v-else-if="!keys.length" class="muted small">
+      <div v-if="loading" style="padding:0 20px 18px" class="muted">Caricamento...</div>
+      <div v-else-if="!keys.length" style="padding:0 20px 18px" class="muted small">
         Nessuna chiave API generata. Creane una qui sopra per abilitare l'accesso su <code>/api/v1/</code>.
       </div>
 
-      <table v-else>
-        <thead>
-          <tr>
-            <th>Nome / Prefisso</th>
-            <th>Scope</th>
-            <th>Stato</th>
-            <th>Ultimo uso</th>
-            <th>Scadenza</th>
-            <th style="text-align:right">Azioni</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="item in keys" :key="item.id">
-            <td>
-              <strong>{{ item.name }}</strong>
-              <div class="muted small"><code>{{ item.key_prefix }}…</code></div>
-            </td>
-            <td>
-              <div class="scope-badges">
-                <span v-for="sc in item.scopes" :key="sc" class="scope-badge">{{ sc }}</span>
-              </div>
-            </td>
-            <td>
-              <span class="badge" :class="keyStatus(item).cls">{{ keyStatus(item).label }}</span>
-            </td>
-            <td class="small muted">{{ item.last_used_at || 'Mai usata' }}</td>
-            <td class="small muted">{{ item.expires_at || '—' }}</td>
-            <td style="text-align:right">
-              <button
-                v-if="!item.revoked_at"
-                class="btn small danger"
-                @click="revokeKey(item)"
-              >
-                Revoca
-              </button>
-              <button
-                v-else
-                class="btn small secondary"
-                @click="purgeKey(item)"
-              >
-                Elimina
-              </button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+      <div v-else style="overflow-x:auto">
+        <table>
+          <thead>
+            <tr>
+              <th>Nome / Prefisso</th>
+              <th>Scope</th>
+              <th>Stato</th>
+              <th>Ultimo uso</th>
+              <th>Scadenza</th>
+              <th style="text-align:right">Azioni</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="item in keys" :key="item.id">
+              <td>
+                <strong>{{ item.name }}</strong>
+                <div class="muted small"><code>{{ item.key_prefix }}…</code></div>
+              </td>
+              <td>
+                <div class="scope-badges">
+                  <span v-for="sc in item.scopes" :key="sc" class="scope-badge">{{ sc }}</span>
+                </div>
+              </td>
+              <td>
+                <span class="badge" :class="keyStatus(item).cls">{{ keyStatus(item).label }}</span>
+              </td>
+              <td class="small muted">{{ item.last_used_at || 'Mai usata' }}</td>
+              <td class="small muted">{{ item.expires_at || '—' }}</td>
+              <td style="text-align:right">
+                <button
+                  v-if="!item.revoked_at"
+                  class="btn small danger"
+                  type="button"
+                  @click="revokeKey(item)"
+                >
+                  Revoca
+                </button>
+                <button
+                  v-else
+                  class="btn small secondary"
+                  type="button"
+                  @click="purgeKey(item)"
+                >
+                  Elimina
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </div>
   </div>
 </template>
 
 <style scoped>
 .reveal-card {
-  background: #ecfdf5;
-  border-color: #a7f3d0;
+  background: var(--ed-ok-bg);
+  border-color: var(--ed-ok);
 }
 .scope-grid {
   display: grid;
@@ -321,17 +325,17 @@ onMounted(load)
   align-items: flex-start;
   gap: 10px;
   padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  border: 1px solid var(--ed-line);
+  border-radius: var(--ed-r-md);
   cursor: pointer;
-  background: #fff;
+  background: var(--ed-surface);
+  transition: border-color .12s, background .12s;
 }
 .scope-item.checked {
-  border-color: var(--primary);
-  background: #eef2ff;
+  border-color: var(--ed-brand);
+  background: var(--ed-brand-soft);
 }
 .scope-item input[type="checkbox"] {
-  width: auto;
   margin-top: 3px;
 }
 .scope-badges {
@@ -342,11 +346,11 @@ onMounted(load)
 .scope-badge {
   display: inline-block;
   padding: 2px 7px;
-  border-radius: 6px;
-  font-size: 0.74rem;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  background: #f1f5f9;
-  color: #334155;
-  border: 1px solid #e2e8f0;
+  border-radius: var(--ed-r-sm);
+  font-size: 11.5px;
+  font-family: var(--ed-mono);
+  background: var(--ed-line-soft);
+  color: var(--ed-ink);
+  border: 1px solid var(--ed-line);
 }
 </style>

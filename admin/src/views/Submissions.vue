@@ -2,15 +2,16 @@
 import { ref, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { api } from '../api/client'
+import { useToast } from '../composables/useToast'
 
 const route = useRoute()
+const toast = useToast()
 const formId = route.params.id
 
 const items = ref([])
 const fields = ref([])
 const pagination = ref({ page: 1, per_page: 20, total: 0, last_page: 1 })
 const loading = ref(true)
-const error = ref('')
 const detail = ref(null)
 const brevoEnabled = ref(false)
 const notifyEnabled = ref(false)
@@ -18,7 +19,6 @@ const autoresponderEnabled = ref(false)
 
 async function load(page = 1) {
   loading.value = true
-  error.value = ''
   try {
     const res = await api.get(`/api/forms/${formId}/submissions?page=${page}&per_page=20`)
     items.value = res.data.items
@@ -28,7 +28,7 @@ async function load(page = 1) {
     notifyEnabled.value = !!res.data.notify_enabled
     autoresponderEnabled.value = !!res.data.autoresponder_enabled
   } catch (e) {
-    error.value = e.message
+    toast.error(e.message || 'Errore nel caricamento delle submission.')
   } finally {
     loading.value = false
   }
@@ -50,8 +50,9 @@ async function exportCsv() {
     a.download = `submissions-${formId}.csv`
     a.click()
     URL.revokeObjectURL(url)
+    toast.success('Esportazione CSV avviata.')
   } catch (e) {
-    error.value = e.message
+    toast.error(e.message || 'Errore durante l\'esportazione CSV.')
   }
 }
 
@@ -59,69 +60,78 @@ onMounted(() => load(1))
 </script>
 
 <template>
-  <div class="container">
-    <div class="flex between" style="margin-bottom:18px">
-      <h1 style="margin:0">Submission</h1>
-      <div class="flex">
-        <button class="btn secondary" @click="exportCsv">Esporta CSV</button>
-        <router-link class="btn secondary" :to="{ name: 'forms' }">← Indietro</router-link>
+  <div class="container wide">
+    <div class="page-head">
+      <div>
+        <h1>Submission</h1>
+        <p>{{ pagination.total }} invii registrati per il form #{{ formId }}.</p>
+      </div>
+      <div class="flex wrap">
+        <button class="btn secondary" type="button" @click="exportCsv">Esporta CSV</button>
+        <router-link class="btn secondary" :to="{ name: 'form-edit', params: { id: formId } }">Modifica form</router-link>
+        <router-link class="btn secondary" :to="{ name: 'forms' }">← Form</router-link>
       </div>
     </div>
 
-    <div v-if="error" class="alert error">{{ error }}</div>
-    <div v-if="loading" class="muted">Caricamento...</div>
+    <div v-if="loading" class="card muted">Caricamento...</div>
 
-    <div v-else class="card">
-      <p v-if="!items.length" class="muted">Nessuna submission ancora.</p>
+    <div v-else class="card" style="padding:0;overflow:hidden">
+      <div v-if="!items.length" style="padding:32px 20px;text-align:center" class="muted">
+        Nessuna submission ancora registrata per questo form.
+      </div>
 
-      <table v-else>
-        <thead>
-          <tr>
-            <th>#</th>
-            <th v-for="f in fields" :key="f.key">{{ f.label }}</th>
-            <th v-if="brevoEnabled">Brevo</th>
-            <th v-if="notifyEnabled">Notifica</th>
-            <th v-if="autoresponderEnabled">Conferma</th>
-            <th>Data</th>
-            <th></th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="s in items" :key="s.id">
-            <td>{{ s.id }}</td>
-            <td v-for="f in fields" :key="f.key">{{ cell(s.payload, f.key) }}</td>
-            <td v-if="brevoEnabled">
-              <span v-if="s.brevo_synced_at" class="badge active" title="Sincronizzato">✓ Sincronizzato</span>
-              <span v-else-if="s.brevo_sync_error" class="badge" style="background:#fee2e2;color:#991b1b" :title="s.brevo_sync_error">✗ Errore</span>
-              <span v-else class="muted small">—</span>
-            </td>
-            <td v-if="notifyEnabled">
-              <span v-if="s.notify_sent_at" class="badge active" :title="`Inviata: ${s.notify_sent_at}`">✓ Inviata</span>
-              <span v-else-if="s.notify_error" class="badge" style="background:#fee2e2;color:#991b1b" :title="s.notify_error">✗ Errore</span>
-              <span v-else class="muted small">—</span>
-            </td>
-            <td v-if="autoresponderEnabled">
-              <span v-if="s.autoresponder_sent_at" class="badge active" :title="`Inviata: ${s.autoresponder_sent_at}`">✓ Inviata</span>
-              <span v-else-if="s.autoresponder_error" class="badge" style="background:#fee2e2;color:#991b1b" :title="s.autoresponder_error">✗ Errore</span>
-              <span v-else class="muted small">—</span>
-            </td>
-            <td class="small muted">{{ s.created_at }}</td>
-            <td>
-              <button class="btn small ghost icon-btn" title="Dettaglio" aria-label="Dettaglio" @click="detail = s">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8Z" />
-                  <circle cx="12" cy="12" r="3" />
-                </svg>
-              </button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+      <div v-else class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th v-for="f in fields" :key="f.key">{{ f.label }}</th>
+              <th v-if="brevoEnabled">Brevo</th>
+              <th v-if="notifyEnabled">Notifica</th>
+              <th v-if="autoresponderEnabled">Conferma</th>
+              <th>Data</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="s in items" :key="s.id">
+              <td><code>{{ s.id }}</code></td>
+              <td v-for="f in fields" :key="f.key">{{ cell(s.payload, f.key) }}</td>
+              <td v-if="brevoEnabled">
+                <span v-if="s.brevo_synced_at" class="badge active" title="Sincronizzato">Sincronizzato</span>
+                <span v-else-if="s.brevo_sync_error" class="badge error" :title="s.brevo_sync_error">Errore</span>
+                <span v-else class="muted small">—</span>
+              </td>
+              <td v-if="notifyEnabled">
+                <span v-if="s.notify_sent_at" class="badge active" :title="`Inviata: ${s.notify_sent_at}`">Inviata</span>
+                <span v-else-if="s.notify_error" class="badge error" :title="s.notify_error">Errore</span>
+                <span v-else class="muted small">—</span>
+              </td>
+              <td v-if="autoresponderEnabled">
+                <span v-if="s.autoresponder_sent_at" class="badge active" :title="`Inviata: ${s.autoresponder_sent_at}`">Inviata</span>
+                <span v-else-if="s.autoresponder_error" class="badge error" :title="s.autoresponder_error">Errore</span>
+                <span v-else class="muted small">—</span>
+              </td>
+              <td class="small muted" style="white-space:nowrap">{{ s.created_at }}</td>
+              <td>
+                <button class="btn small ghost icon-btn" type="button" title="Dettaglio" aria-label="Dettaglio" @click="detail = s">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8Z" />
+                    <circle cx="12" cy="12" r="3" />
+                  </svg>
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
 
-      <div v-if="pagination.last_page > 1" class="flex" style="margin-top:14px">
-        <button class="btn small secondary" :disabled="pagination.page <= 1" @click="load(pagination.page - 1)">← Prec</button>
+      <div v-if="pagination.last_page > 1" class="pager">
         <span class="muted small">Pagina {{ pagination.page }} di {{ pagination.last_page }} ({{ pagination.total }} totali)</span>
-        <button class="btn small secondary" :disabled="pagination.page >= pagination.last_page" @click="load(pagination.page + 1)">Succ →</button>
+        <div class="flex" style="gap:6px">
+          <button class="btn small secondary" type="button" :disabled="pagination.page <= 1" @click="load(pagination.page - 1)">← Prec</button>
+          <button class="btn small secondary" type="button" :disabled="pagination.page >= pagination.last_page" @click="load(pagination.page + 1)">Succ →</button>
+        </div>
       </div>
     </div>
 
@@ -130,11 +140,11 @@ onMounted(() => load(1))
       <div class="modal card">
         <div class="flex between" style="margin-bottom:12px">
           <h3 style="margin:0">Submission #{{ detail.id }}</h3>
-          <button class="btn small ghost" @click="detail = null">✕</button>
+          <button class="btn small ghost" type="button" @click="detail = null">✕</button>
         </div>
         <table>
           <tr v-for="(value, key) in detail.payload" :key="key">
-            <th style="width:30%">{{ key }}</th>
+            <th style="width:32%">{{ key }}</th>
             <td>{{ Array.isArray(value) ? value.join(', ') : value }}</td>
           </tr>
         </table>
@@ -148,12 +158,12 @@ onMounted(() => load(1))
           v-if="detail.notify_sent_at || detail.notify_error || detail.autoresponder_sent_at || detail.autoresponder_error || detail.brevo_synced_at || detail.brevo_sync_error"
           class="status-box small"
         >
-          <div v-if="detail.notify_sent_at"><strong>Notifica email:</strong> ✓ inviata il {{ detail.notify_sent_at }}</div>
-          <div v-else-if="detail.notify_error" style="color:#991b1b"><strong>Notifica email (errore):</strong> {{ detail.notify_error }}</div>
-          <div v-if="detail.autoresponder_sent_at"><strong>Conferma utente:</strong> ✓ inviata il {{ detail.autoresponder_sent_at }}</div>
-          <div v-else-if="detail.autoresponder_error" style="color:#991b1b"><strong>Conferma utente (errore):</strong> {{ detail.autoresponder_error }}</div>
-          <div v-if="detail.brevo_synced_at"><strong>Brevo:</strong> ✓ sincronizzato il {{ detail.brevo_synced_at }}</div>
-          <div v-else-if="detail.brevo_sync_error" style="color:#991b1b"><strong>Brevo (errore):</strong> {{ detail.brevo_sync_error }}</div>
+          <div v-if="detail.notify_sent_at"><strong>Notifica email:</strong> inviata il {{ detail.notify_sent_at }}</div>
+          <div v-else-if="detail.notify_error" class="err-text"><strong>Notifica email (errore):</strong> {{ detail.notify_error }}</div>
+          <div v-if="detail.autoresponder_sent_at"><strong>Conferma utente:</strong> inviata il {{ detail.autoresponder_sent_at }}</div>
+          <div v-else-if="detail.autoresponder_error" class="err-text"><strong>Conferma utente (errore):</strong> {{ detail.autoresponder_error }}</div>
+          <div v-if="detail.brevo_synced_at"><strong>Brevo:</strong> sincronizzato il {{ detail.brevo_synced_at }}</div>
+          <div v-else-if="detail.brevo_sync_error" class="err-text"><strong>Brevo (errore):</strong> {{ detail.brevo_sync_error }}</div>
         </div>
       </div>
     </div>
@@ -161,8 +171,17 @@ onMounted(() => load(1))
 </template>
 
 <style scoped>
-.modal-backdrop { position: fixed; inset: 0; background: rgba(15,23,42,.45); display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 50; }
-.modal { width: 100%; max-width: 560px; max-height: 85vh; overflow: auto; margin: 0; }
-.icon-btn { padding: 6px; }
-.status-box { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 4px; }
+.table-wrap { overflow-x: auto; }
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-top: 1px solid var(--ed-line);
+}
+.modal-backdrop { position: fixed; inset: 0; background: rgba(10,16,22,.55); display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 80; }
+.modal { width: 100%; max-width: 580px; max-height: 85vh; overflow: auto; margin: 0; box-shadow: var(--ed-shadow-pop); }
+.icon-btn { padding: 4px 6px; }
+.status-box { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--ed-line); display: flex; flex-direction: column; gap: 4px; }
+.err-text { color: var(--ed-high); }
 </style>

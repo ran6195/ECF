@@ -153,7 +153,7 @@ function save() {
         </p>
 
         <div class="form-row">
-          <label class="field-label small">Email del contatto <span style="color:#dc2626">*</span></label>
+          <label class="field-label small">Email del contatto <span style="color:var(--ed-high)">*</span></label>
           <select :value="mappingLocal.EMAIL || ''" @change="setMapping('EMAIL', $event.target.value)">
             <option value="">— Seleziona campo email —</option>
             <option v-for="f in emailFields" :key="f.key" :value="f.key">{{ f.label }} ({{ f.key }})</option>
@@ -184,6 +184,6 @@ function save() {
 </template>
 
 <style scoped>
-.modal-backdrop { position: fixed; inset: 0; background: rgba(15,23,42,.45); display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 60; }
-.modal { width: 100%; max-width: 560px; max-height: 85vh; overflow: auto; margin: 0; }
+.modal-backdrop { position: fixed; inset: 0; background: rgba(10,16,22,.55); display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 80; }
+.modal { width: 100%; max-width: 560px; max-height: 85vh; overflow: auto; margin: 0; box-shadow: var(--ed-shadow-pop); }
 </style>

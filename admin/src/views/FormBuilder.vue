@@ -1,8 +1,9 @@
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import draggable from 'vuedraggable'
 import { api, ApiError } from '../api/client'
+import { useToast } from '../composables/useToast'
 import BrevoConfigModal from '../components/BrevoConfigModal.vue'
 import FieldEditor from '../components/FieldEditor.vue'
 import FormPreview from '../components/FormPreview.vue'
@@ -12,6 +13,7 @@ import { defaultStyle, hydrateStyle } from '../theme'
 
 const route = useRoute()
 const router = useRouter()
+const toast = useToast()
 const isEdit = computed(() => !!route.params.id)
 
 const form = reactive({
@@ -41,12 +43,45 @@ const form = reactive({
   autoresponder_body: '',
 })
 
+// Navigazione a tab dell'editor (elimina lo scroll verticale continuo).
+const activeTab = ref(isEdit.value ? 'fields' : 'settings')
+const sideTab = ref('preview')
+const showPreview = ref(true)
+
+// Stato espansione campi: mappa _k -> boolean (nuovi campi nascono espansi).
+const expandedFields = reactive({})
+
+function isFieldExpanded(field) {
+  return !!expandedFields[field._k]
+}
+function toggleField(field) {
+  expandedFields[field._k] = !expandedFields[field._k]
+}
+function setAllFieldsExpanded(expanded) {
+  form.fields.forEach((f) => { expandedFields[f._k] = expanded })
+}
+
 const brevoModalOpen = ref(false)
 const brevoConfigured = computed(() => !!(
   form.brevo_api_key && form.brevo_list_id && form.brevo_field_mapping && form.brevo_field_mapping.EMAIL
 ))
 
 const emailFields = computed(() => form.fields.filter((f) => f.type === 'email' && f.key))
+
+const activeIntegrationsCount = computed(() => {
+  let n = 0
+  if (form.notify_enabled) n++
+  if (form.autoresponder_enabled) n++
+  if (form.brevo_enabled) n++
+  if (form.recaptcha_enabled) n++
+  return n
+})
+
+const statusLabel = computed(() => ({
+  draft: 'Bozza',
+  active: 'Attivo',
+  disabled: 'Disabilitato',
+}[form.status] || form.status))
 
 // Destinatari notifica gestiti come testo (un indirizzo per riga).
 const notifyRecipientsText = ref('')
@@ -55,8 +90,6 @@ const notifyRecipientsText = ref('')
 const mailStatus = reactive({ loaded: false, configured: true, from_address: null })
 const mailTestRecipient = ref('')
 const mailTesting = ref(false)
-const mailTestSuccess = ref('')
-const mailTestError = ref('')
 
 async function loadMailStatus() {
   try {
@@ -72,17 +105,19 @@ async function loadMailStatus() {
 
 async function sendTestEmail() {
   if (!form.id) return
-  mailTestSuccess.value = ''
-  mailTestError.value = ''
   mailTesting.value = true
   try {
     const firstRecipient = notifyRecipientsText.value.split('\n').map((s) => s.trim()).find(Boolean) || ''
     const recipient = mailTestRecipient.value.trim() || firstRecipient
     const payload = recipient ? { recipient } : {}
     const res = await api.post(`/api/forms/${form.id}/mail/test`, payload)
-    mailTestSuccess.value = res.message || `Email di test inviata a ${res.data?.recipient || recipient}.`
+    toast.success(res.message || `Email di test inviata a ${res.data?.recipient || recipient}.`, {
+      title: 'Test SMTP riuscito',
+    })
   } catch (e) {
-    mailTestError.value = e instanceof ApiError ? e.message : 'Errore durante l\'invio di test.'
+    toast.error(e instanceof ApiError ? e.message : 'Errore durante l\'invio di test.', {
+      title: 'Test SMTP fallito',
+    })
   } finally {
     mailTesting.value = false
   }
@@ -100,6 +135,7 @@ function onBrevoSave({ api_key, list_id, mapping }) {
   form.brevo_list_id = list_id
   form.brevo_field_mapping = mapping
   brevoModalOpen.value = false
+  toast.info('Configurazione Brevo pronta: clicca "Salva modifiche" per applicarla.')
 }
 
 // allowed_origins gestito come testo (una origine per riga).
@@ -107,19 +143,33 @@ const originsText = ref('')
 
 const loading = ref(false)
 const saving = ref(false)
-const error = ref('')
 const fieldErrors = ref({})
-const success = ref('')
+
+// Indicatori di errore per tab, così l'utente vede subito dove intervenire.
+const tabErrors = computed(() => {
+  const keys = Object.keys(fieldErrors.value || {})
+  return {
+    settings: keys.some((k) => ['name', 'description', 'status', 'redirect_url', 'allowed_origins', 'success_message'].includes(k)),
+    fields: keys.some((k) => k.startsWith('fields.')),
+    style: keys.some((k) => k.startsWith('style')),
+    integrations: keys.some((k) => k.startsWith('recaptcha_') || k.startsWith('brevo_') || k.startsWith('notify_') || k.startsWith('autoresponder_')),
+  }
+})
 
 let keySeq = 1
 function newField() {
-  return { _k: keySeq++, id: null, key: '', label: '', type: 'text', required: false, placeholder: '', options: null, validation: null, sort_order: 0 }
+  const k = keySeq++
+  expandedFields[k] = true
+  return { _k: k, id: null, key: '', label: '', type: 'text', required: false, placeholder: '', options: null, validation: null, sort_order: 0 }
 }
 
 function addField() {
   form.fields.push(newField())
+  activeTab.value = 'fields'
 }
 function removeField(i) {
+  const removed = form.fields[i]
+  if (removed) delete expandedFields[removed._k]
   form.fields.splice(i, 1)
 }
 
@@ -128,11 +178,7 @@ function removeField(i) {
 // Bug osservato: dopo ogni salvataggio i campi della card "Stile" (StyleEditor,
 // legato a :style="form.style") smettevano di rispondere a click/digitazione,
 // mentre i campi legati direttamente a proprietà di primo livello di `form`
-// (Nome, Descrizione, mai riassegnate) continuavano a funzionare — sintomo
-// tipico di un binding v-model rimasto agganciato al riferimento oggetto
-// precedente quando il prop viene sostituito anziché mutato. Riassegnando le
-// chiavi sull'oggetto esistente l'identità dell'oggetto passato come prop a
-// StyleEditor/FormPreview resta sempre la stessa.
+// (Nome, Descrizione, mai riassegnate) continuavano a funzionare.
 function applyStyle(rawStyle) {
   const hydrated = hydrateStyle(rawStyle)
   Object.keys(form.style.theme).forEach((k) => {
@@ -142,24 +188,40 @@ function applyStyle(rawStyle) {
   form.style.customCss = hydrated.customCss
 }
 
+function hydrateFields(fields, preserveState = false) {
+  const previousExpandedByKey = {}
+  if (preserveState) {
+    form.fields.forEach((f) => {
+      if (f.key) previousExpandedByKey[f.key] = !!expandedFields[f._k]
+    })
+  }
+  Object.keys(expandedFields).forEach((k) => delete expandedFields[k])
+
+  form.fields = fields.map((f, idx) => {
+    const k = keySeq++
+    if (preserveState && f.key && f.key in previousExpandedByKey) {
+      expandedFields[k] = previousExpandedByKey[f.key]
+    } else {
+      // Al primo caricamento espande i primi 2 campi se sono pochi, altrimenti li mostra compatti.
+      expandedFields[k] = fields.length <= 3 ? true : idx === 0
+    }
+    return { ...f, _k: k }
+  })
+}
+
 async function load() {
   if (!isEdit.value) return
   loading.value = true
   try {
     const res = await api.get(`/api/forms/${route.params.id}`)
-    // style e fields sono esclusi dall'assign generico e gestiti a parte
-    // (applyStyle/riga sotto): un Object.assign(form, res.data) qui
-    // sovrascriverebbe comunque form.style con l'oggetto grezzo del server,
-    // vanificando la mutazione in-place di applyStyle.
     const { style, fields, ...rest } = res.data
     Object.assign(form, rest)
     applyStyle(style)
-    // Aggiunge una chiave locale univoca a ogni campo (per il drag & drop).
-    form.fields = fields.map((f) => ({ ...f, _k: keySeq++ }))
+    hydrateFields(fields, false)
     originsText.value = Array.isArray(res.data.allowed_origins) ? res.data.allowed_origins.join('\n') : ''
     notifyRecipientsText.value = Array.isArray(res.data.notify_recipients) ? res.data.notify_recipients.join('\n') : ''
   } catch (e) {
-    error.value = e.message
+    toast.error(e.message || 'Errore nel caricamento del form.')
   } finally {
     loading.value = false
   }
@@ -214,281 +276,426 @@ function buildPayload() {
 }
 
 async function save() {
-  error.value = ''
-  success.value = ''
   fieldErrors.value = {}
   saving.value = true
   try {
+    const wasEdit = isEdit.value
     const payload = buildPayload()
-    let res
-    if (isEdit.value) {
-      res = await api.put(`/api/forms/${form.id}`, payload)
-    } else {
-      res = await api.post('/api/forms', payload)
-    }
+    const res = wasEdit
+      ? await api.put(`/api/forms/${form.id}`, payload)
+      : await api.post('/api/forms', payload)
+
     const { style, fields, ...rest } = res.data
     Object.assign(form, rest)
     applyStyle(style)
-    form.fields = fields.map((f) => ({ ...f, _k: keySeq++ }))
+    hydrateFields(fields, true)
     originsText.value = Array.isArray(res.data.allowed_origins) ? res.data.allowed_origins.join('\n') : ''
     notifyRecipientsText.value = Array.isArray(res.data.notify_recipients) ? res.data.notify_recipients.join('\n') : ''
-    success.value = isEdit.value ? 'Form aggiornato.' : 'Form creato.'
-    if (!isEdit.value) {
+
+    toast.success(wasEdit ? 'Modifiche salvate correttamente.' : 'Form creato correttamente.', {
+      title: form.name || 'Form',
+    })
+
+    if (!wasEdit) {
       router.replace({ name: 'form-edit', params: { id: res.data.id } })
     }
   } catch (e) {
-    error.value = e.message
-    if (e instanceof ApiError && e.errors) fieldErrors.value = e.errors
+    const details = []
+    if (e instanceof ApiError && e.errors) {
+      fieldErrors.value = e.errors
+      for (const msgs of Object.values(e.errors)) {
+        if (Array.isArray(msgs) && msgs[0]) details.push(msgs[0])
+      }
+      // Porta subito l'utente sul primo tab che contiene errori.
+      if (tabErrors.value.settings) activeTab.value = 'settings'
+      else if (tabErrors.value.fields) activeTab.value = 'fields'
+      else if (tabErrors.value.integrations) activeTab.value = 'integrations'
+      else if (tabErrors.value.style) activeTab.value = 'style'
+    }
+    toast.error(e.message || 'Impossibile salvare il form.', {
+      title: 'Controlla i dati inseriti',
+      details,
+    })
   } finally {
     saving.value = false
+  }
+}
+
+function onKeydown(e) {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+    e.preventDefault()
+    if (!saving.value && !loading.value) save()
   }
 }
 
 onMounted(() => {
   load()
   loadMailStatus()
+  window.addEventListener('keydown', onKeydown)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('keydown', onKeydown)
 })
 </script>
 
 <template>
-  <div class="container">
-    <div class="flex between" style="margin-bottom:18px">
-      <h1 style="margin:0">{{ isEdit ? 'Modifica form' : 'Nuovo form' }}</h1>
-      <router-link class="btn secondary" :to="{ name: 'forms' }">← Indietro</router-link>
+  <div class="container wide builder-page">
+    <!-- Barra superiore sticky: titolo, stato, azioni principali sempre a portata di click -->
+    <div class="builder-topbar">
+      <div class="builder-title-group">
+        <router-link class="btn small secondary" :to="{ name: 'forms' }">← Form</router-link>
+        <h1 class="builder-title">
+          {{ form.name || (isEdit ? 'Modifica form' : 'Nuovo form') }}
+        </h1>
+        <span class="badge" :class="form.status">{{ statusLabel }}</span>
+      </div>
+
+      <div class="flex wrap">
+        <button
+          type="button"
+          class="btn small secondary"
+          @click="showPreview = !showPreview"
+          :title="showPreview ? 'Espandi l\'editor a tutta larghezza' : 'Mostra pannello anteprima'"
+        >
+          {{ showPreview ? 'Nascondi anteprima' : 'Mostra anteprima' }}
+        </button>
+        <router-link
+          v-if="form.id"
+          class="btn small secondary"
+          :to="{ name: 'submissions', params: { id: form.id } }"
+        >
+          Submission
+        </router-link>
+        <button
+          type="button"
+          class="btn"
+          :disabled="saving || loading"
+          @click="save"
+          title="Salva (Ctrl/Cmd + S)"
+        >
+          {{ saving ? 'Salvataggio...' : (isEdit ? 'Salva modifiche' : 'Crea form') }}
+        </button>
+      </div>
     </div>
 
-    <div v-if="error" class="alert error">{{ error }}</div>
-    <div v-if="success" class="alert success">{{ success }}</div>
-    <div v-if="loading" class="muted">Caricamento...</div>
+    <div v-if="loading" class="card muted">Caricamento configurazione form...</div>
 
-    <div v-else class="builder">
+    <div v-else class="builder-grid" :class="{ 'no-preview': !showPreview }">
+      <!-- Colonna editor a tab -->
       <div class="builder-main">
-        <!-- Impostazioni generali -->
-        <div class="card">
-          <h3 style="margin-top:0">Impostazioni</h3>
-          <div class="form-row">
-            <label class="field-label">Nome</label>
-            <input v-model="form.name" placeholder="Es. Modulo contatti" />
-            <p v-if="fieldErrors.name" class="alert error small" style="margin-top:6px">{{ fieldErrors.name[0] }}</p>
+        <div class="builder-tabs-bar">
+          <div class="ed-tabs" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="activeTab === 'fields'"
+              @click="activeTab = 'fields'"
+            >
+              Campi
+              <span class="tab-count">{{ form.fields.length }}</span>
+              <span v-if="tabErrors.fields" class="tab-dot error" title="Errori di validazione"></span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="activeTab === 'settings'"
+              @click="activeTab = 'settings'"
+            >
+              Impostazioni
+              <span v-if="tabErrors.settings" class="tab-dot error" title="Errori di validazione"></span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="activeTab === 'style'"
+              @click="activeTab = 'style'"
+            >
+              Stile
+              <span v-if="tabErrors.style" class="tab-dot error" title="Errori di validazione"></span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="activeTab === 'integrations'"
+              @click="activeTab = 'integrations'"
+            >
+              Integrazioni & Email
+              <span v-if="activeIntegrationsCount" class="tab-count">{{ activeIntegrationsCount }}</span>
+              <span v-if="tabErrors.integrations" class="tab-dot error" title="Errori di validazione"></span>
+            </button>
           </div>
+        </div>
+
+        <!-- TAB 1: CAMPI -->
+        <section v-show="activeTab === 'fields'" class="card">
+          <div class="flex between wrap" style="margin-bottom:14px">
+            <div>
+              <h3 style="margin:0">Campi del form</h3>
+              <p class="muted small" style="margin:2px 0 0">Trascina la maniglia ⠿ per riordinare. Clicca su un campo per espanderlo o comprimerlo.</p>
+            </div>
+            <div class="flex">
+              <template v-if="form.fields.length > 1">
+                <button type="button" class="btn small ghost" @click="setAllFieldsExpanded(true)">Espandi tutti</button>
+                <button type="button" class="btn small ghost" @click="setAllFieldsExpanded(false)">Comprimi tutti</button>
+              </template>
+              <button type="button" class="btn small" @click="addField">+ Aggiungi campo</button>
+            </div>
+          </div>
+
+          <div v-if="!form.fields.length" class="empty-fields">
+            <strong>Nessun campo configurato</strong>
+            <p class="muted small" style="margin:4px 0 12px">Aggiungi il primo campo per iniziare a costruire il form.</p>
+            <button type="button" class="btn small" @click="addField">+ Aggiungi primo campo</button>
+          </div>
+
+          <draggable v-model="form.fields" :item-key="(el) => el._k" handle=".drag-handle" :animation="150">
+            <template #item="{ element, index }">
+              <FieldEditor
+                :field="element"
+                :index="index"
+                :expanded="isFieldExpanded(element)"
+                @toggle="toggleField(element)"
+                @remove="removeField(index)"
+              />
+            </template>
+          </draggable>
+
+          <div v-if="form.fields.length" style="margin-top:10px">
+            <button type="button" class="btn small secondary" @click="addField">+ Aggiungi campo</button>
+          </div>
+        </section>
+
+        <!-- TAB 2: IMPOSTAZIONI -->
+        <section v-show="activeTab === 'settings'" class="card">
+          <h3 style="margin:0 0 14px">Impostazioni generali</h3>
+
+          <div class="grid-2">
+            <div class="form-row">
+              <label class="field-label">Nome del form *</label>
+              <input v-model="form.name" placeholder="Es. Modulo contatti" />
+              <p v-if="fieldErrors.name" class="alert error small" style="margin-top:6px">{{ fieldErrors.name[0] }}</p>
+            </div>
+            <div class="form-row">
+              <label class="field-label">Stato pubblicazione</label>
+              <select v-model="form.status">
+                <option value="draft">Bozza (non pubblico)</option>
+                <option value="active">Attivo (embeddabile)</option>
+                <option value="disabled">Disabilitato</option>
+              </select>
+            </div>
+          </div>
+
           <div class="form-row">
             <label class="field-label">Descrizione</label>
             <textarea v-model="form.description" rows="2" placeholder="Mostrata sotto il titolo del form"></textarea>
           </div>
+
           <div class="grid-2">
             <div class="form-row">
               <label class="field-label">Messaggio di successo</label>
               <input v-model="form.success_message" placeholder="Grazie per averci contattato!" />
             </div>
             <div class="form-row">
-              <label class="field-label">Stato</label>
-              <select v-model="form.status">
-                <option value="draft">Bozza</option>
-                <option value="active">Attivo</option>
-                <option value="disabled">Disabilitato</option>
-              </select>
+              <label class="field-label">Thank-you page (opzionale)</label>
+              <input v-model="form.redirect_url" placeholder="https://www.miosito.it/grazie" />
+              <p v-if="fieldErrors.redirect_url" class="alert error small" style="margin-top:6px">{{ fieldErrors.redirect_url[0] }}</p>
             </div>
           </div>
-          <div class="form-row">
-            <label class="field-label">Thank-you page (opzionale)</label>
-            <input v-model="form.redirect_url" placeholder="https://www.miosito.it/grazie" />
-            <p class="muted small">
-              Se impostata, l'utente viene reindirizzato subito dopo l'invio (il messaggio di successo sopra non verrà mostrato).
-            </p>
-            <p v-if="fieldErrors.redirect_url" class="alert error small" style="margin-top:6px">{{ fieldErrors.redirect_url[0] }}</p>
-          </div>
-          <div class="form-row">
+          <p class="muted small" style="margin:-6px 0 14px">
+            Se la thank-you page è impostata, l'utente viene reindirizzato subito dopo l'invio invece di vedere il messaggio di successo.
+          </p>
+
+          <div class="form-row" style="margin-bottom:0">
             <label class="field-label">
-              Origini autorizzate (una per riga)<span v-if="form.recaptcha_enabled" style="color:#dc2626" aria-hidden="true"> *</span>
+              Origini autorizzate (una per riga)<span v-if="form.recaptcha_enabled" style="color:var(--ed-high)" aria-hidden="true"> *</span>
             </label>
-            <textarea v-model="originsText" rows="2" placeholder="https://www.miosito.it&#10;Lascia vuoto per accettare da qualsiasi origine"></textarea>
-            <p class="muted small">Vuoto = modalità aperta (qualsiasi dominio).</p>
+            <textarea v-model="originsText" rows="3" placeholder="https://www.miosito.it&#10;Lascia vuoto per accettare da qualsiasi origine"></textarea>
+            <p class="muted small" style="margin:4px 0 0">Vuoto = modalità aperta (qualsiasi dominio).</p>
             <p v-if="form.recaptcha_enabled && !originsText.trim()" class="alert error small" style="margin-top:6px">
               Obbligatorie perché reCAPTCHA è attivo: la site key è valida solo per i domini registrati su Google.
             </p>
             <p v-if="fieldErrors.allowed_origins" class="alert error small" style="margin-top:6px">{{ fieldErrors.allowed_origins[0] }}</p>
           </div>
-        </div>
+        </section>
 
-        <!-- Anti-spam -->
-        <div class="card">
-          <h3 style="margin-top:0">Anti-spam (reCAPTCHA v2)</h3>
-          <label class="checkbox-row small">
-            <input type="checkbox" v-model="form.recaptcha_enabled" />
-            Attiva Google reCAPTCHA v2 (checkbox "Non sono un robot")
-          </label>
-          <div v-if="form.recaptcha_enabled" style="margin-top:12px">
-            <p class="muted small">
-              La site key è legata al dominio registrato nella
-              <a href="https://www.google.com/recaptcha/admin" target="_blank" rel="noopener noreferrer">console reCAPTCHA di Google</a>:
-              assicurati che coincida con le origini autorizzate sopra.
-            </p>
-            <div class="grid-2" style="margin-top:8px">
-              <div class="form-row">
-                <label class="field-label small">Site key</label>
-                <input v-model="form.recaptcha_site_key" placeholder="6Lc..." />
-                <p v-if="fieldErrors.recaptcha_site_key" class="alert error small" style="margin-top:6px">{{ fieldErrors.recaptcha_site_key[0] }}</p>
-              </div>
-              <div class="form-row">
-                <label class="field-label small">Secret key</label>
-                <input v-model="form.recaptcha_secret_key" type="password" placeholder="6Lc..." />
-                <p v-if="fieldErrors.recaptcha_secret_key" class="alert error small" style="margin-top:6px">{{ fieldErrors.recaptcha_secret_key[0] }}</p>
-              </div>
+        <!-- TAB 3: STILE -->
+        <section v-show="activeTab === 'style'" class="card">
+          <h3 style="margin:0 0 14px">Stile e aspetto</h3>
+          <StyleEditor :style="form.style" />
+        </section>
+
+        <!-- TAB 4: INTEGRAZIONI & EMAIL -->
+        <div v-show="activeTab === 'integrations'">
+          <!-- Notifiche email & Autoresponder -->
+          <section class="card">
+            <div class="flex between" style="margin-bottom:12px">
+              <h3 style="margin:0">Notifiche email & Autoresponder</h3>
+              <span v-if="mailStatus.loaded && mailStatus.configured && mailStatus.from_address" class="muted small">
+                SMTP: <code>{{ mailStatus.from_address }}</code>
+              </span>
             </div>
-            <p class="muted small" style="margin-top:8px">
-              Il widget non è visibile nell'anteprima qui a destra (fallirebbe comunque per dominio non registrato): verificalo su una pagina reale o su <code>test-embed</code>.
-            </p>
-          </div>
-        </div>
 
-        <!-- Integrazioni -->
-        <div class="card">
-          <h3 style="margin-top:0">Integrazioni</h3>
-          <label class="checkbox-row small">
-            <input type="checkbox" :checked="form.brevo_enabled" :disabled="!form.id" @change="onBrevoToggle($event.target.checked)" />
-            Sincronizza le submission su Brevo
-          </label>
-          <p v-if="!form.id" class="muted small" style="margin-top:8px">Salva il form per configurare l'integrazione Brevo.</p>
-          <template v-else-if="form.brevo_enabled">
-            <p v-if="brevoConfigured" class="muted small" style="margin-top:8px">
-              Lista #{{ form.brevo_list_id }} · {{ Object.keys(form.brevo_field_mapping || {}).length }} campi mappati
-            </p>
-            <p v-else class="alert error small" style="margin-top:8px">Configurazione incompleta: completa la connessione a Brevo.</p>
-            <button class="btn small secondary" type="button" style="margin-top:8px" @click="brevoModalOpen = true">
-              {{ brevoConfigured ? 'Modifica configurazione' : 'Configura Brevo' }}
-            </button>
-          </template>
-          <p v-if="fieldErrors.brevo_api_key" class="alert error small" style="margin-top:8px">{{ fieldErrors.brevo_api_key[0] }}</p>
-          <p v-if="fieldErrors.brevo_list_id" class="alert error small" style="margin-top:6px">{{ fieldErrors.brevo_list_id[0] }}</p>
-          <p v-if="fieldErrors['brevo_field_mapping.EMAIL']" class="alert error small" style="margin-top:6px">{{ fieldErrors['brevo_field_mapping.EMAIL'][0] }}</p>
-        </div>
-
-        <!-- Notifiche email & Autoresponder -->
-        <div class="card">
-          <h3 style="margin-top:0">Notifiche email</h3>
-
-          <div v-if="mailStatus.loaded && !mailStatus.configured" class="alert error small" style="margin-bottom:12px">
-            Posta in uscita non configurata sul server: imposta le variabili <code>MAIL_HOST</code>, <code>MAIL_USERNAME</code>, <code>MAIL_PASSWORD</code> e <code>MAIL_FROM_ADDRESS</code> in <code>app/.env</code>.
-          </div>
-          <p v-else-if="mailStatus.loaded && mailStatus.from_address" class="muted small" style="margin-top:0;margin-bottom:12px">
-            Mittente SMTP globale: <code>{{ mailStatus.from_address }}</code>
-          </p>
-
-          <!-- Notifica ai destinatari -->
-          <label class="checkbox-row small">
-            <input type="checkbox" v-model="form.notify_enabled" />
-            Invia notifica email ad ogni nuova submission
-          </label>
-          <div v-if="form.notify_enabled" style="margin-top:12px">
-            <div class="form-row">
-              <label class="field-label small">Destinatari (un indirizzo per riga) <span style="color:#dc2626">*</span></label>
-              <textarea v-model="notifyRecipientsText" rows="2" placeholder="info@cliente.it&#10;commerciale@cliente.it"></textarea>
-              <p v-if="fieldErrors.notify_recipients" class="alert error small" style="margin-top:6px">{{ fieldErrors.notify_recipients[0] }}</p>
+            <div v-if="mailStatus.loaded && !mailStatus.configured" class="alert error small" style="margin-bottom:12px">
+              Posta in uscita non configurata sul server: imposta <code>MAIL_HOST</code>, <code>MAIL_USERNAME</code>, <code>MAIL_PASSWORD</code> e <code>MAIL_FROM_ADDRESS</code> in <code>app/.env</code>.
             </div>
-            <div class="grid-2">
-              <div class="form-row">
-                <label class="field-label small">Oggetto (opzionale)</label>
-                <input v-model="form.notify_subject" placeholder="Nuova richiesta da {form_name}" />
-              </div>
-              <div class="form-row">
-                <label class="field-label small">Reply-To (opzionale)</label>
-                <select v-model="form.notify_reply_to_field">
-                  <option value="">Nessuno (rispondi al mittente SMTP)</option>
-                  <option v-for="f in emailFields" :key="f.key" :value="f.key">{{ f.label || f.key }} ({{ f.key }})</option>
-                </select>
-              </div>
-            </div>
-            <p class="muted small" style="margin-top:2px">
-              Puoi usare i segnaposto <code>{form_name}</code> o <code>{chiave_campo}</code> nell'oggetto (es. <code>{nome}</code>).
-            </p>
-          </div>
 
-          <!-- Autoresponder all'utente -->
-          <div class="sub-block">
             <label class="checkbox-row small">
-              <input type="checkbox" v-model="form.autoresponder_enabled" />
-              Invia email di conferma automatica (autoresponder) a chi compila il form
+              <input type="checkbox" v-model="form.notify_enabled" />
+              Invia notifica email ad ogni nuova submission
             </label>
-            <div v-if="form.autoresponder_enabled" style="margin-top:12px">
-              <p v-if="!emailFields.length" class="alert error small">
-                Il form non ha nessun campo di tipo Email: aggiungine uno nella sezione Campi per attivare l'autoresponder.
-              </p>
+            <div v-if="form.notify_enabled" class="nested-box">
+              <div class="form-row">
+                <label class="field-label small">Destinatari (un indirizzo per riga) <span style="color:var(--ed-high)">*</span></label>
+                <textarea v-model="notifyRecipientsText" rows="2" placeholder="info@cliente.it&#10;commerciale@cliente.it"></textarea>
+                <p v-if="fieldErrors.notify_recipients" class="alert error small" style="margin-top:6px">{{ fieldErrors.notify_recipients[0] }}</p>
+              </div>
               <div class="grid-2">
                 <div class="form-row">
-                  <label class="field-label small">Campo Email destinatario <span style="color:#dc2626">*</span></label>
-                  <select v-model="form.autoresponder_email_field">
-                    <option value="">— Seleziona campo email —</option>
-                    <option v-for="f in emailFields" :key="f.key" :value="f.key">{{ f.label || f.key }} ({{ f.key }})</option>
-                  </select>
-                  <p v-if="fieldErrors.autoresponder_email_field" class="alert error small" style="margin-top:6px">{{ fieldErrors.autoresponder_email_field[0] }}</p>
+                  <label class="field-label small">Oggetto (opzionale)</label>
+                  <input v-model="form.notify_subject" placeholder="Nuova richiesta da {form_name}" />
                 </div>
                 <div class="form-row">
-                  <label class="field-label small">Oggetto (opzionale)</label>
-                  <input v-model="form.autoresponder_subject" placeholder="Abbiamo ricevuto la tua richiesta — {form_name}" />
+                  <label class="field-label small">Reply-To (opzionale)</label>
+                  <select v-model="form.notify_reply_to_field">
+                    <option value="">Nessuno (rispondi al mittente SMTP)</option>
+                    <option v-for="f in emailFields" :key="f.key" :value="f.key">{{ f.label || f.key }} ({{ f.key }})</option>
+                  </select>
                 </div>
               </div>
-              <div class="form-row">
-                <label class="field-label small">Testo del messaggio <span style="color:#dc2626">*</span></label>
-                <textarea v-model="form.autoresponder_body" rows="4" placeholder="Ciao {nome},&#10;&#10;abbiamo ricevuto la tua richiesta e ti risponderemo al più presto.&#10;&#10;{riepilogo}"></textarea>
-                <p class="muted small" style="margin-top:4px">
-                  Segnaposto supportati: <code>{form_name}</code>, <code>{chiave_campo}</code> (es. <code>{nome}</code>) e <code>{riepilogo}</code> (inserisce la tabella dei dati inviati).
+              <p class="muted small" style="margin:0">
+                Segnaposto supportati nell'oggetto: <code>{form_name}</code> o <code>{chiave_campo}</code> (es. <code>{nome}</code>).
+              </p>
+            </div>
+
+            <div class="sub-block">
+              <label class="checkbox-row small">
+                <input type="checkbox" v-model="form.autoresponder_enabled" />
+                Invia email di conferma automatica (autoresponder) a chi compila il form
+              </label>
+              <div v-if="form.autoresponder_enabled" class="nested-box">
+                <p v-if="!emailFields.length" class="alert error small">
+                  Il form non ha nessun campo di tipo Email: aggiungine uno nel tab Campi per attivare l'autoresponder.
                 </p>
-                <p v-if="fieldErrors.autoresponder_body" class="alert error small" style="margin-top:6px">{{ fieldErrors.autoresponder_body[0] }}</p>
+                <div class="grid-2">
+                  <div class="form-row">
+                    <label class="field-label small">Campo Email destinatario <span style="color:var(--ed-high)">*</span></label>
+                    <select v-model="form.autoresponder_email_field">
+                      <option value="">— Seleziona campo email —</option>
+                      <option v-for="f in emailFields" :key="f.key" :value="f.key">{{ f.label || f.key }} ({{ f.key }})</option>
+                    </select>
+                    <p v-if="fieldErrors.autoresponder_email_field" class="alert error small" style="margin-top:6px">{{ fieldErrors.autoresponder_email_field[0] }}</p>
+                  </div>
+                  <div class="form-row">
+                    <label class="field-label small">Oggetto (opzionale)</label>
+                    <input v-model="form.autoresponder_subject" placeholder="Abbiamo ricevuto la tua richiesta — {form_name}" />
+                  </div>
+                </div>
+                <div class="form-row" style="margin-bottom:0">
+                  <label class="field-label small">Testo del messaggio <span style="color:var(--ed-high)">*</span></label>
+                  <textarea v-model="form.autoresponder_body" rows="4" placeholder="Ciao {nome},&#10;&#10;abbiamo ricevuto la tua richiesta e ti risponderemo al più presto.&#10;&#10;{riepilogo}"></textarea>
+                  <p class="muted small" style="margin:4px 0 0">
+                    Segnaposto: <code>{form_name}</code>, <code>{chiave_campo}</code> e <code>{riepilogo}</code>.
+                  </p>
+                  <p v-if="fieldErrors.autoresponder_body" class="alert error small" style="margin-top:6px">{{ fieldErrors.autoresponder_body[0] }}</p>
+                </div>
               </div>
             </div>
-          </div>
 
-          <!-- Test invio SMTP -->
-          <div v-if="form.id" class="sub-block">
-            <label class="field-label small">Test configurazione SMTP</label>
-            <div class="flex" style="gap:8px;align-items:stretch">
-              <input v-model="mailTestRecipient" type="email" placeholder="Destinatario test (vuoto = tua email admin)" style="flex:1" />
-              <button class="btn small secondary" type="button" :disabled="mailTesting" @click="sendTestEmail">
-                {{ mailTesting ? 'Invio...' : 'Invia email di test' }}
-              </button>
+            <div v-if="form.id" class="sub-block">
+              <label class="field-label small">Test configurazione SMTP</label>
+              <div class="flex" style="gap:8px;align-items:stretch">
+                <input v-model="mailTestRecipient" type="email" placeholder="Destinatario test (vuoto = tua email admin)" style="flex:1" />
+                <button class="btn small secondary" type="button" :disabled="mailTesting" @click="sendTestEmail">
+                  {{ mailTesting ? 'Invio...' : 'Invia email di test' }}
+                </button>
+              </div>
             </div>
-            <div v-if="mailTestSuccess" class="alert success small" style="margin-top:8px">{{ mailTestSuccess }}</div>
-            <div v-if="mailTestError" class="alert error small" style="margin-top:8px">{{ mailTestError }}</div>
+          </section>
+
+          <!-- Brevo & reCAPTCHA affiancati su schermi ampi -->
+          <div class="integrations-row">
+            <section class="card">
+              <div class="flex between" style="margin-bottom:10px">
+                <h3 style="margin:0">Brevo CRM</h3>
+                <span class="badge" :class="form.brevo_enabled && brevoConfigured ? 'active' : 'disabled'">
+                  {{ form.brevo_enabled && brevoConfigured ? 'Attivo' : 'Spento' }}
+                </span>
+              </div>
+              <label class="checkbox-row small">
+                <input type="checkbox" :checked="form.brevo_enabled" :disabled="!form.id" @change="onBrevoToggle($event.target.checked)" />
+                Sincronizza le submission su Brevo
+              </label>
+              <p v-if="!form.id" class="muted small" style="margin:8px 0 0">Salva il form per configurare l'integrazione Brevo.</p>
+              <template v-else-if="form.brevo_enabled">
+                <p v-if="brevoConfigured" class="muted small" style="margin:8px 0 0">
+                  Lista #{{ form.brevo_list_id }} · {{ Object.keys(form.brevo_field_mapping || {}).length }} campi mappati
+                </p>
+                <p v-else class="alert error small" style="margin-top:8px">Configurazione incompleta: completa la connessione a Brevo.</p>
+                <button class="btn small secondary" type="button" style="margin-top:10px" @click="brevoModalOpen = true">
+                  {{ brevoConfigured ? 'Modifica configurazione' : 'Configura Brevo' }}
+                </button>
+              </template>
+              <p v-if="fieldErrors.brevo_api_key" class="alert error small" style="margin-top:8px">{{ fieldErrors.brevo_api_key[0] }}</p>
+              <p v-if="fieldErrors.brevo_list_id" class="alert error small" style="margin-top:6px">{{ fieldErrors.brevo_list_id[0] }}</p>
+              <p v-if="fieldErrors['brevo_field_mapping.EMAIL']" class="alert error small" style="margin-top:6px">{{ fieldErrors['brevo_field_mapping.EMAIL'][0] }}</p>
+            </section>
+
+            <section class="card">
+              <div class="flex between" style="margin-bottom:10px">
+                <h3 style="margin:0">Anti-spam (reCAPTCHA v2)</h3>
+                <span class="badge" :class="form.recaptcha_enabled ? 'active' : 'disabled'">
+                  {{ form.recaptcha_enabled ? 'Attivo' : 'Spento' }}
+                </span>
+              </div>
+              <label class="checkbox-row small">
+                <input type="checkbox" v-model="form.recaptcha_enabled" />
+                Attiva Google reCAPTCHA v2 ("Non sono un robot")
+              </label>
+              <div v-if="form.recaptcha_enabled" class="nested-box">
+                <p class="muted small" style="margin:0 0 10px">
+                  La site key è legata al dominio registrato nella
+                  <a href="https://www.google.com/recaptcha/admin" target="_blank" rel="noopener noreferrer">console Google</a>
+                  e deve coincidere con le origini autorizzate nel tab Impostazioni.
+                </p>
+                <div class="form-row">
+                  <label class="field-label small">Site key</label>
+                  <input v-model="form.recaptcha_site_key" placeholder="6Lc..." />
+                  <p v-if="fieldErrors.recaptcha_site_key" class="alert error small" style="margin-top:6px">{{ fieldErrors.recaptcha_site_key[0] }}</p>
+                </div>
+                <div class="form-row" style="margin-bottom:0">
+                  <label class="field-label small">Secret key</label>
+                  <input v-model="form.recaptcha_secret_key" type="password" placeholder="6Lc..." />
+                  <p v-if="fieldErrors.recaptcha_secret_key" class="alert error small" style="margin-top:6px">{{ fieldErrors.recaptcha_secret_key[0] }}</p>
+                </div>
+              </div>
+            </section>
           </div>
-        </div>
-
-        <!-- Campi -->
-        <div class="card">
-          <div class="flex between" style="margin-bottom:14px">
-            <h3 style="margin:0">Campi</h3>
-            <button class="btn small" @click="addField">+ Aggiungi campo</button>
-          </div>
-
-          <p v-if="!form.fields.length" class="muted">Nessun campo. Aggiungine uno per iniziare.</p>
-
-          <draggable v-model="form.fields" :item-key="(el) => el._k" handle=".drag-handle" :animation="150">
-            <template #item="{ element, index }">
-              <FieldEditor :field="element" :index="index" @remove="removeField(index)" />
-            </template>
-          </draggable>
-        </div>
-
-        <!-- Stile -->
-        <div class="card">
-          <h3 style="margin-top:0">Stile</h3>
-          <StyleEditor :style="form.style" />
-        </div>
-
-        <div class="flex" style="margin-bottom:40px">
-          <button class="btn" :disabled="saving" @click="save">
-            {{ saving ? 'Salvataggio...' : (isEdit ? 'Salva modifiche' : 'Crea form') }}
-          </button>
         </div>
       </div>
 
-      <!-- Anteprima + snippet -->
-      <aside class="builder-side">
-        <div class="card">
-          <h4 style="margin-top:0">Anteprima</h4>
-          <FormPreview :name="form.name" :description="form.description" :fields="form.fields" :style="form.style" />
-        </div>
-        <div v-if="form.uuid" class="card">
-          <SnippetBox :uuid="form.uuid" />
+      <!-- Colonna destra sticky: Anteprima live + Snippet -->
+      <aside v-show="showPreview" class="builder-side">
+        <div class="card preview-card">
+          <div class="flex between" style="margin-bottom:12px">
+            <div class="ed-tabs" role="tablist">
+              <button type="button" role="tab" :aria-selected="sideTab === 'preview'" @click="sideTab = 'preview'">
+                Anteprima live
+              </button>
+              <button v-if="form.uuid" type="button" role="tab" :aria-selected="sideTab === 'snippet'" @click="sideTab = 'snippet'">
+                Snippet embed
+              </button>
+            </div>
+            <span class="muted small">Shadow DOM reale</span>
+          </div>
+
+          <div v-show="sideTab === 'preview'" class="preview-scroll">
+            <FormPreview :name="form.name" :description="form.description" :fields="form.fields" :style="form.style" />
+          </div>
+
+          <div v-if="form.uuid" v-show="sideTab === 'snippet'">
+            <SnippetBox :uuid="form.uuid" />
+          </div>
         </div>
       </aside>
     </div>
@@ -507,13 +714,117 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.container { max-width: 1360px; }
-.builder { display: grid; grid-template-columns: 1fr 2fr; gap: 20px; align-items: start; }
-.builder-side { position: sticky; top: 20px; }
-.checkbox-row { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.builder-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  background: var(--ed-surface);
+  border: 1px solid var(--ed-line);
+  border-radius: var(--ed-r-sm);
+  box-shadow: var(--ed-shadow);
+  padding: 10px 16px;
+  margin-bottom: 16px;
+}
+.builder-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.builder-title {
+  font-size: 18px;
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 420px;
+}
+
+.builder-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(380px, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.builder-grid.no-preview {
+  grid-template-columns: minmax(0, 1fr);
+}
+.builder-main {
+  min-width: 0;
+}
+.builder-tabs-bar {
+  margin-bottom: 12px;
+}
+
+.builder-side {
+  position: sticky;
+  top: 72px;
+  min-width: 0;
+}
+.preview-card {
+  margin-bottom: 0;
+}
+.preview-scroll {
+  max-height: calc(100vh - 185px);
+  overflow-y: auto;
+  padding: 6px 2px;
+  border-radius: var(--ed-r-sm);
+}
+
+.checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font-weight: 600;
+}
 .checkbox-row input { margin: 0; }
-.sub-block { border-top: 1px solid var(--border); margin-top: 14px; padding-top: 14px; }
-@media (max-width: 900px) {
-  .builder { grid-template-columns: 1fr; }
+.sub-block {
+  border-top: 1px solid var(--ed-line);
+  margin-top: 14px;
+  padding-top: 14px;
+}
+.nested-box {
+  margin-top: 10px;
+  padding: 12px 14px;
+  background: var(--ed-surface-alt);
+  border: 1px solid var(--ed-line-soft);
+  border-radius: var(--ed-r-sm);
+}
+.integrations-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  align-items: start;
+}
+.empty-fields {
+  text-align: center;
+  padding: 28px 16px;
+  border: 1px dashed var(--ed-line);
+  border-radius: var(--ed-r-sm);
+  background: var(--ed-surface-alt);
+}
+
+@media (max-width: 1180px) {
+  .builder-grid {
+    grid-template-columns: 1fr;
+  }
+  .builder-side {
+    position: static;
+  }
+  .preview-scroll {
+    max-height: none;
+  }
+}
+@media (max-width: 780px) {
+  .integrations-row {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

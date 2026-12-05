@@ -52,25 +52,27 @@ function onBlur() {
 <style scoped>
 .icon-picker { position: relative; }
 .icon-picker-trigger {
-  display: flex; align-items: center; gap: 8px; width: 100%;
-  padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px;
-  background: #fff; cursor: pointer; font-size: .9rem; color: var(--text);
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 35px;
+  padding: 6px 11px; border: 1px solid var(--ed-faint); border-radius: var(--ed-r-md);
+  background: var(--ed-surface); cursor: pointer; font-size: 13.5px; color: var(--ed-fg);
+  font-family: var(--ed-font);
 }
-.icon-preview { width: 18px; height: 18px; flex-shrink: 0; }
+.icon-picker-trigger:hover { border-color: var(--ed-muted); }
+.icon-preview { width: 17px; height: 17px; flex-shrink: 0; }
 .icon-picker-grid {
-  position: absolute; z-index: 20; top: calc(100% + 4px); left: 0;
+  position: absolute; z-index: 40; top: calc(100% + 4px); left: 0;
   display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px;
-  width: 280px; max-height: 220px; overflow-y: auto;
-  background: #fff; border: 1px solid var(--border); border-radius: 8px;
-  box-shadow: 0 8px 24px rgba(15, 23, 42, .12); padding: 8px;
+  width: 276px; max-height: 220px; overflow-y: auto;
+  background: var(--ed-surface); border: 1px solid var(--ed-line); border-radius: var(--ed-r-md);
+  box-shadow: var(--ed-shadow-pop); padding: 8px;
 }
 .icon-picker-item {
   display: flex; align-items: center; justify-content: center;
-  width: 40px; height: 40px; border: 1px solid transparent; border-radius: 6px;
-  background: none; cursor: pointer; color: var(--text);
+  width: 38px; height: 38px; border: 1px solid transparent; border-radius: var(--ed-r-md);
+  background: none; cursor: pointer; color: var(--ed-fg);
 }
 .icon-picker-item svg { width: 18px; height: 18px; }
-.icon-picker-item:hover { background: #f1f5f9; }
-.icon-picker-item.active { border-color: var(--primary); background: #eef2ff; color: var(--primary); }
-.icon-none { font-size: .85rem; color: var(--muted); }
+.icon-picker-item:hover { background: var(--ed-line-soft); }
+.icon-picker-item.active { border-color: var(--ed-brand); background: var(--ed-brand-soft); color: var(--ed-brand); }
+.icon-none { font-size: 13px; color: var(--ed-muted); }
 </style>
