@@ -719,11 +719,11 @@ code.snippet {
   border: 1px solid var(--ed-line);
 }
 
-/* ---------- Toast fissi nel viewport (Edysma UI) ---------- */
+/* ---------- Toast fissi nel viewport (in basso a destra) ---------- */
 .ed-toasts {
   position: fixed;
-  top: 16px;
-  right: 18px;
+  bottom: 20px;
+  right: 20px;
   z-index: 200;
   display: flex;
   flex-direction: column;

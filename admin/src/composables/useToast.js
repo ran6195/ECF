@@ -1,9 +1,9 @@
 import { reactive } from 'vue'
 
 /**
- * Sistema globale di notifiche toast fissate nel viewport (in alto a destra).
+ * Sistema globale di notifiche toast fissate nel viewport (in basso a destra).
  * Garantisce che ogni esito (salvataggio, errore di validazione, copia, invio test)
- * sia sempre visibile anche quando la pagina è scrollata.
+ * sia sempre visibile anche quando la pagina è scrollata, senza coprire la topbar.
  */
 const toasts = reactive([])
 const timers = new Map()
