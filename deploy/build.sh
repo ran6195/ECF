@@ -74,6 +74,13 @@ cp "$BACKEND/public/embed.js" "$OUT/embed.js"
 cp "$DEPLOY/templates/index.php" "$OUT/index.php"
 sed "s|__REWRITE_BASE__|$REWRITE_BASE|g" "$DEPLOY/templates/htaccess-root" > "$OUT/.htaccess"
 
+# File versione letto dall'admin per rilevare automaticamente un nuovo deploy
+# e ricaricare la pagina se la tab era rimasta aperta su chunk obsoleti.
+GIT_SHA="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo 'local')"
+BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+BUILD_VERSION="${GIT_SHA}-$(date -u +%s)"
+printf '{"version":"%s","built_at":"%s"}\n' "$BUILD_VERSION" "$BUILT_AT" > "$OUT/version.json"
+
 # Codice backend (non servito direttamente) in app/
 # Nota: database/ (migrazioni CLI) non è incluso in produzione (hosting senza shell).
 cp -R "$BACKEND/src" "$OUT/app/src"

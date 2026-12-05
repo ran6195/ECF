@@ -22,6 +22,11 @@ DirectoryIndex index.html index.php
     # Blocca qualsiasi richiesta a file/cartelle temporanei del deploy (._*).
     RewriteRule (^|/)\._ - [F,L]
 
+    # Se un asset buildato non esiste più (es. tab aperta prima di un deploy),
+    # rispondi 404 invece di instradare a Slim.
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteRule ^assets/ - [R=404,L]
+
     # Se il file o la cartella esistono davvero, servili così come sono.
     RewriteCond %{REQUEST_FILENAME} -f [OR]
     RewriteCond %{REQUEST_FILENAME} -d
@@ -31,8 +36,14 @@ DirectoryIndex index.html index.php
     RewriteRule ^ index.php [QSA,L]
 </IfModule>
 
-# Cache lunga per il loader (versionato via ?v= nello snippet).
+# Cache: index.html e version.json mai in cache (il browser rileva subito i nuovi
+# deploy senza restare agganciato a chunk obsoleti); embed.js cache lunga (?v=).
 <IfModule mod_headers.c>
+    <FilesMatch "^(index\.html|version\.json)$">
+        Header set Cache-Control "no-cache, no-store, must-revalidate"
+        Header set Pragma "no-cache"
+        Header set Expires "0"
+    </FilesMatch>
     <FilesMatch "embed\.js$">
         Header set Cache-Control "public, max-age=86400"
     </FilesMatch>
