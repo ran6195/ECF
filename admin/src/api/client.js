@@ -1,4 +1,5 @@
 import { getToken, clearSession } from './auth'
+import { clearAll as clearToasts, suppressAuthErrors } from '../composables/useToast'
 import router from '../router'
 
 const BASE = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080').replace(/\/$/, '')
@@ -19,12 +20,14 @@ async function request(method, path, body, options = {}) {
 
   const res = await fetch(`${BASE}${path}`, { method, headers, body: payload })
 
-  if (res.status === 401) {
+  if (res.status === 401 && path !== '/api/auth/login') {
     clearSession()
+    clearToasts()
+    suppressAuthErrors(1500)
     if (router.currentRoute.value.name !== 'login') {
       router.push({ name: 'login' })
     }
-    throw new ApiError('Sessione scaduta. Effettua di nuovo il login.', 401)
+    throw new ApiError('Sessione terminata.', 401)
   }
 
   // CSV o altri formati non-JSON.

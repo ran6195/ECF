@@ -8,6 +8,7 @@ import { reactive } from 'vue'
 const toasts = reactive([])
 const timers = new Map()
 let nextId = 1
+let suppressErrorsUntil = 0
 
 function scheduleDismiss(id, duration) {
   if (!duration || duration <= 0) return
@@ -28,6 +29,21 @@ export function dismiss(id) {
   clearTimer(id)
   const idx = toasts.findIndex((t) => t.id === id)
   if (idx >= 0) toasts.splice(idx, 1)
+}
+
+export function clearAll() {
+  for (const id of [...timers.keys()]) {
+    clearTimer(id)
+  }
+  toasts.splice(0, toasts.length)
+}
+
+/**
+ * Silenzia temporaneamente i toast di errore (es. durante logout o redirect 401),
+ * evitando che chiamate in volo o la scadenza sessione mostrino avvisi sul login.
+ */
+export function suppressAuthErrors(ms = 1500) {
+  suppressErrorsUntil = Date.now() + ms
 }
 
 export function pause(id) {
@@ -51,6 +67,10 @@ export function resume(id) {
  * @param {number} [opts.duration] ms (0 = persistente finché non chiuso)
  */
 export function notify({ type = 'info', message, title = '', details = [], duration } = {}) {
+  if (type === 'error' && Date.now() < suppressErrorsUntil) {
+    return null
+  }
+
   const defaultDuration = type === 'error' ? 7500 : type === 'warning' ? 6000 : 4200
   const resolvedDuration = duration !== undefined ? duration : defaultDuration
 
@@ -77,6 +97,8 @@ export function useToast() {
     toasts,
     notify,
     dismiss,
+    clearAll,
+    suppressAuthErrors,
     pause,
     resume,
     success: (message, opts = {}) => notify({ ...opts, type: 'success', message }),

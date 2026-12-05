@@ -6,6 +6,7 @@ import { useAuth } from './api/auth'
 import { useTheme } from './composables/useTheme'
 import { useSidebar } from './composables/useSidebar'
 import { useSubmissionsLive } from './composables/useSubmissionsLive'
+import { useToast } from './composables/useToast'
 import ToastContainer from './components/ToastContainer.vue'
 import logoPos from './assets/edysma-logo.svg'
 import logoNeg from './assets/edysma-logo-negativo.svg'
@@ -14,6 +15,7 @@ const { isAuthenticated, user, roleLabel, can, setUser, logout } = useAuth()
 const { theme, cycleTheme } = useTheme()
 const { collapsed, syncForRoute, toggleSidebar } = useSidebar()
 const live = useSubmissionsLive()
+const toast = useToast()
 const route = useRoute()
 const router = useRouter()
 
@@ -55,6 +57,9 @@ const themeLabel = computed(() => {
 })
 
 function doLogout() {
+  live.stop()
+  toast.clearAll()
+  toast.suppressAuthErrors(1500)
   logout()
   router.push({ name: 'login' })
 }
