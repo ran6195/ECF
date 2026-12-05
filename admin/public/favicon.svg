@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="ECF">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#3175b3"/>
+      <stop offset="100%" stop-color="#1d4d7a"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Tile arrotondata ad alta leggibilità (16px-64px) -->
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#g)"/>
+
+  <!-- Scheda Form centrata -->
+  <rect x="13" y="11" width="38" height="42" rx="5.5" fill="#ffffff"/>
+  <rect x="18" y="17" width="17" height="4.5" rx="2.2" fill="#2a68a1"/>
+  <rect x="18" y="25" width="28" height="5.5" rx="2.2" fill="#cfe0f2"/>
+  <rect x="18" y="33.5" width="28" height="5.5" rx="2.2" fill="#cfe0f2"/>
+  <rect x="18" y="42.5" width="6" height="6" rx="2" fill="#2f6b4f"/>
+  <rect x="26.5" y="42.5" width="19.5" height="6" rx="2.5" fill="#2a68a1"/>
+</svg>

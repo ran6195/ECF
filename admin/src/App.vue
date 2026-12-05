@@ -7,6 +7,7 @@ import { useSidebar } from './composables/useSidebar'
 import ToastContainer from './components/ToastContainer.vue'
 import logoPos from './assets/edysma-logo.svg'
 import logoNeg from './assets/edysma-logo-negativo.svg'
+import ecfIcon from './assets/ecf-icon.svg'
 
 const { isAuthenticated, user, logout } = useAuth()
 const { theme, cycleTheme } = useTheme()
@@ -38,6 +39,9 @@ function doLogout() {
           <img class="ed-logo-p" :src="logoPos" alt="Edysma" />
           <img class="ed-logo-n" :src="logoNeg" alt="Edysma" />
           <small>ECF · Centralized Forms</small>
+        </div>
+        <div v-else class="ed-brand-mini">
+          <img :src="ecfIcon" alt="ECF" title="ECF · Edysma Centralized Forms" />
         </div>
         <button
           type="button"
