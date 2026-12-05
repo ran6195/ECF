@@ -115,7 +115,7 @@ function autoKey() {
         </div>
       </div>
 
-      <div class="grid-3">
+      <div :class="hasIconOption ? 'grid-3' : 'grid-2'">
         <div class="form-row">
           <label class="field-label">Tipo</label>
           <select v-model="field.type">

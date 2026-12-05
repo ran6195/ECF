@@ -341,20 +341,20 @@ onUnmounted(() => {
 
 <template>
   <div class="container wide builder-page">
-    <!-- Barra superiore sticky: titolo, stato, azioni principali sempre a portata di click -->
+    <!-- Barra superiore sticky: titolo, stato, azioni principali tutte allineate alla stessa altezza -->
     <div class="builder-topbar">
       <div class="builder-title-group">
-        <router-link class="btn small secondary" :to="{ name: 'forms' }">← Form</router-link>
+        <router-link class="btn secondary" :to="{ name: 'forms' }">← Form</router-link>
         <h1 class="builder-title">
           {{ form.name || (isEdit ? 'Modifica form' : 'Nuovo form') }}
         </h1>
         <span class="badge" :class="form.status">{{ statusLabel }}</span>
       </div>
 
-      <div class="flex wrap">
+      <div class="builder-actions">
         <button
           type="button"
-          class="btn small secondary"
+          class="btn secondary"
           @click="showPreview = !showPreview"
           :title="showPreview ? 'Espandi l\'editor a tutta larghezza' : 'Mostra pannello anteprima'"
         >
@@ -362,7 +362,7 @@ onUnmounted(() => {
         </button>
         <router-link
           v-if="form.id"
-          class="btn small secondary"
+          class="btn secondary"
           :to="{ name: 'submissions', params: { id: form.id } }"
         >
           Submission
@@ -384,7 +384,7 @@ onUnmounted(() => {
     <div v-else class="builder-grid" :class="{ 'no-preview': !showPreview }">
       <!-- Colonna editor a tab -->
       <div class="builder-main">
-        <div class="builder-tabs-bar">
+        <div class="builder-pane-head">
           <div class="ed-tabs" role="tablist">
             <button
               type="button"
@@ -604,9 +604,9 @@ onUnmounted(() => {
 
             <div v-if="form.id" class="sub-block">
               <label class="field-label small">Test configurazione SMTP</label>
-              <div class="flex" style="gap:8px;align-items:stretch">
-                <input v-model="mailTestRecipient" type="email" placeholder="Destinatario test (vuoto = tua email admin)" style="flex:1" />
-                <button class="btn small secondary" type="button" :disabled="mailTesting" @click="sendTestEmail">
+              <div class="smtp-test-row">
+                <input v-model="mailTestRecipient" type="email" placeholder="Destinatario test (vuoto = tua email admin)" />
+                <button class="btn secondary" type="button" :disabled="mailTesting" @click="sendTestEmail">
                   {{ mailTesting ? 'Invio...' : 'Invia email di test' }}
                 </button>
               </div>
@@ -674,21 +674,21 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <!-- Colonna destra sticky: Anteprima live + Snippet -->
+      <!-- Colonna destra sticky: intestazione tab allineata alla colonna sinistra + card anteprima -->
       <aside v-show="showPreview" class="builder-side">
-        <div class="card preview-card">
-          <div class="flex between" style="margin-bottom:12px">
-            <div class="ed-tabs" role="tablist">
-              <button type="button" role="tab" :aria-selected="sideTab === 'preview'" @click="sideTab = 'preview'">
-                Anteprima live
-              </button>
-              <button v-if="form.uuid" type="button" role="tab" :aria-selected="sideTab === 'snippet'" @click="sideTab = 'snippet'">
-                Snippet embed
-              </button>
-            </div>
-            <span class="muted small">Shadow DOM reale</span>
+        <div class="builder-pane-head">
+          <div class="ed-tabs" role="tablist">
+            <button type="button" role="tab" :aria-selected="sideTab === 'preview'" @click="sideTab = 'preview'">
+              Anteprima live
+            </button>
+            <button v-if="form.uuid" type="button" role="tab" :aria-selected="sideTab === 'snippet'" @click="sideTab = 'snippet'">
+              Snippet embed
+            </button>
           </div>
+          <span class="muted small">Shadow DOM reale</span>
+        </div>
 
+        <div class="card preview-card">
           <div v-show="sideTab === 'preview'" class="preview-scroll">
             <FormPreview :name="form.name" :description="form.description" :fields="form.fields" :style="form.style" />
           </div>
@@ -737,6 +737,12 @@ onUnmounted(() => {
   min-width: 0;
   flex-wrap: wrap;
 }
+.builder-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
 .builder-title {
   font-size: 18px;
   margin: 0;
@@ -758,7 +764,12 @@ onUnmounted(() => {
 .builder-main {
   min-width: 0;
 }
-.builder-tabs-bar {
+.builder-pane-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 36px;
   margin-bottom: 12px;
 }
 
@@ -771,10 +782,23 @@ onUnmounted(() => {
   margin-bottom: 0;
 }
 .preview-scroll {
-  max-height: calc(100vh - 185px);
+  max-height: calc(100vh - 195px);
   overflow-y: auto;
-  padding: 6px 2px;
+  padding: 4px 2px;
   border-radius: var(--ed-r-sm);
+}
+
+.smtp-test-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.smtp-test-row input {
+  flex: 1;
+  min-width: 0;
+}
+.smtp-test-row .btn {
+  height: 35px;
 }
 
 .checkbox-row {
@@ -801,7 +825,10 @@ onUnmounted(() => {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 16px;
-  align-items: start;
+  align-items: stretch;
+}
+.integrations-row > .card {
+  margin-bottom: 0;
 }
 .empty-fields {
   text-align: center;
