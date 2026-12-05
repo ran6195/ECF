@@ -22,6 +22,14 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property string|null $brevo_api_key
  * @property int|null $brevo_list_id
  * @property array|null $brevo_field_mapping
+ * @property bool $notify_enabled
+ * @property array|null $notify_recipients
+ * @property string|null $notify_subject
+ * @property string|null $notify_reply_to_field
+ * @property bool $autoresponder_enabled
+ * @property string|null $autoresponder_email_field
+ * @property string|null $autoresponder_subject
+ * @property string|null $autoresponder_body
  * @property string $status
  */
 class Form extends Model
@@ -43,6 +51,14 @@ class Form extends Model
         'brevo_api_key',
         'brevo_list_id',
         'brevo_field_mapping',
+        'notify_enabled',
+        'notify_recipients',
+        'notify_subject',
+        'notify_reply_to_field',
+        'autoresponder_enabled',
+        'autoresponder_email_field',
+        'autoresponder_subject',
+        'autoresponder_body',
         'status',
     ];
 
@@ -52,6 +68,9 @@ class Form extends Model
         'recaptcha_enabled' => 'boolean',
         'brevo_enabled' => 'boolean',
         'brevo_field_mapping' => 'array',
+        'notify_enabled' => 'boolean',
+        'notify_recipients' => 'array',
+        'autoresponder_enabled' => 'boolean',
     ];
 
     /**
@@ -157,5 +176,25 @@ class Form extends Model
             && is_string($this->brevo_api_key) && $this->brevo_api_key !== ''
             && $this->brevo_list_id !== null
             && is_array($mapping) && !empty($mapping['EMAIL']);
+    }
+
+    /**
+     * True se le notifiche email ai destinatari sono attive e c'è almeno un indirizzo.
+     */
+    public function notifyActive(): bool
+    {
+        return (bool) $this->notify_enabled
+            && is_array($this->notify_recipients)
+            && $this->notify_recipients !== [];
+    }
+
+    /**
+     * True se l'autoresponder è attivo e configurato (campo email + testo).
+     */
+    public function autoresponderActive(): bool
+    {
+        return (bool) $this->autoresponder_enabled
+            && is_string($this->autoresponder_email_field) && $this->autoresponder_email_field !== ''
+            && is_string($this->autoresponder_body) && trim($this->autoresponder_body) !== '';
     }
 }

@@ -16,6 +16,10 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property string|null $user_agent
  * @property \Illuminate\Support\Carbon|null $brevo_synced_at
  * @property string|null $brevo_sync_error
+ * @property \Illuminate\Support\Carbon|null $notify_sent_at
+ * @property string|null $notify_error
+ * @property \Illuminate\Support\Carbon|null $autoresponder_sent_at
+ * @property string|null $autoresponder_error
  */
 class Submission extends Model
 {
@@ -35,6 +39,8 @@ class Submission extends Model
     protected $casts = [
         'payload' => 'array',
         'brevo_synced_at' => 'datetime',
+        'notify_sent_at' => 'datetime',
+        'autoresponder_sent_at' => 'datetime',
     ];
 
     public function form(): BelongsTo

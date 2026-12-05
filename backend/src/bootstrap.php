@@ -7,6 +7,7 @@ use Ecf\Controllers\AuthController;
 use Ecf\Controllers\BrevoController;
 use Ecf\Controllers\EmbedController;
 use Ecf\Controllers\FormController;
+use Ecf\Controllers\MailController;
 use Ecf\Controllers\SubmissionController;
 use Ecf\Middleware\AdminCorsMiddleware;
 use Ecf\Middleware\AuthMiddleware;
@@ -69,7 +70,12 @@ return (static function () {
         $group->get('/{id:[0-9]+}/submissions/export', [SubmissionController::class, 'export']);
         $group->post('/{id:[0-9]+}/brevo/test-connection', [BrevoController::class, 'testConnection']);
         $group->get('/{id:[0-9]+}/brevo/attributes', [BrevoController::class, 'attributes']);
+        $group->post('/{id:[0-9]+}/mail/test', [MailController::class, 'test']);
     })->add(new AuthMiddleware())->add(new AdminCorsMiddleware());
+
+    // Stato configurazione SMTP globale (per banner informativo nell'admin).
+    $app->get('/api/mail/status', [MailController::class, 'status'])
+        ->add(new AuthMiddleware())->add(new AdminCorsMiddleware());
 
     // Preflight OPTIONS per le rotte admin (non coperte dai metodi sopra).
     $app->options('/{routes:.+}', fn ($request, $response) => $response)

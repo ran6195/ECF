@@ -9,6 +9,7 @@ use Ecf\Models\Submission;
 use Ecf\Services\BrevoService;
 use Ecf\Services\FormRenderer;
 use Ecf\Services\FormValidator;
+use Ecf\Services\NotificationService;
 use Ecf\Services\RecaptchaVerifier;
 use Ecf\Support\Response;
 use Psr\Http\Message\ResponseInterface as Response7;
@@ -89,9 +90,12 @@ final class EmbedController
         ]);
         $submission->save();
 
-        // Sync Brevo: mai bloccante per la risposta all'utente. Un fallimento
-        // (chiave errata, rete giù, ecc.) non deve far perdere la submission,
-        // che è già salvata sopra; resta solo visibile come errore in admin.
+        // Integrazioni post-salvataggio (Brevo, notifica email, autoresponder):
+        // mai bloccanti per la risposta all'utente. La submission è già salvata
+        // sopra; eventuali fallimenti restano visibili come errori in admin e
+        // ciascun canale è isolato nel proprio try/catch.
+        $dirty = false;
+
         if ($form->brevoActive()) {
             try {
                 (new BrevoService())->syncContact($form, $validator->clean());
@@ -102,6 +106,34 @@ final class EmbedController
             } catch (\Throwable $e) {
                 $submission->brevo_sync_error = mb_substr($e->getMessage(), 0, 500);
             }
+            $dirty = true;
+        }
+
+        if ($form->notifyActive() || $form->autoresponderActive()) {
+            $notifications = new NotificationService();
+
+            if ($form->notifyActive()) {
+                try {
+                    $notifications->sendNotification($form, $submission);
+                    $submission->notify_sent_at = date('Y-m-d H:i:s');
+                } catch (\Throwable $e) {
+                    $submission->notify_error = mb_substr($e->getMessage(), 0, 500);
+                }
+                $dirty = true;
+            }
+
+            if ($form->autoresponderActive()) {
+                try {
+                    $notifications->sendAutoresponder($form, $submission);
+                    $submission->autoresponder_sent_at = date('Y-m-d H:i:s');
+                } catch (\Throwable $e) {
+                    $submission->autoresponder_error = mb_substr($e->getMessage(), 0, 500);
+                }
+                $dirty = true;
+            }
+        }
+
+        if ($dirty) {
             $submission->save();
         }
 

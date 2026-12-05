@@ -65,6 +65,14 @@ if (!$schema->hasTable('forms')) {
         $t->string('brevo_api_key', 190)->nullable();
         $t->unsignedInteger('brevo_list_id')->nullable();
         $t->json('brevo_field_mapping')->nullable();
+        $t->boolean('notify_enabled')->default(false);
+        $t->json('notify_recipients')->nullable();
+        $t->string('notify_subject', 190)->nullable();
+        $t->string('notify_reply_to_field', 100)->nullable();
+        $t->boolean('autoresponder_enabled')->default(false);
+        $t->string('autoresponder_email_field', 100)->nullable();
+        $t->string('autoresponder_subject', 190)->nullable();
+        $t->text('autoresponder_body')->nullable();
         $t->enum('status', ['draft', 'active', 'disabled'])->default('draft');
         $t->timestamps();
     });
@@ -108,6 +116,21 @@ if ($schema->hasTable('forms') && !$schema->hasColumn('forms', 'brevo_enabled'))
     echo "Aggiunte colonne: forms.brevo_enabled, brevo_api_key, brevo_list_id, brevo_field_mapping\n";
 }
 
+// --- forms.notify_* / autoresponder_* (per installazioni preesistenti) ---
+if ($schema->hasTable('forms') && !$schema->hasColumn('forms', 'notify_enabled')) {
+    $schema->table('forms', function (Blueprint $t) {
+        $t->boolean('notify_enabled')->default(false)->after('brevo_field_mapping');
+        $t->json('notify_recipients')->nullable()->after('notify_enabled');
+        $t->string('notify_subject', 190)->nullable()->after('notify_recipients');
+        $t->string('notify_reply_to_field', 100)->nullable()->after('notify_subject');
+        $t->boolean('autoresponder_enabled')->default(false)->after('notify_reply_to_field');
+        $t->string('autoresponder_email_field', 100)->nullable()->after('autoresponder_enabled');
+        $t->string('autoresponder_subject', 190)->nullable()->after('autoresponder_email_field');
+        $t->text('autoresponder_body')->nullable()->after('autoresponder_subject');
+    });
+    echo "Aggiunte colonne: forms.notify_*, autoresponder_*\n";
+}
+
 // --- form_fields ---
 if (!$schema->hasTable('form_fields')) {
     $schema->create('form_fields', function (Blueprint $t) {
@@ -149,6 +172,10 @@ if (!$schema->hasTable('submissions')) {
         $t->string('user_agent', 255)->nullable();
         $t->timestamp('brevo_synced_at')->nullable();
         $t->string('brevo_sync_error', 500)->nullable();
+        $t->timestamp('notify_sent_at')->nullable();
+        $t->string('notify_error', 500)->nullable();
+        $t->timestamp('autoresponder_sent_at')->nullable();
+        $t->string('autoresponder_error', 500)->nullable();
         $t->timestamp('created_at')->useCurrent();
 
         $t->foreign('form_id')->references('id')->on('forms')->onDelete('cascade');
@@ -163,6 +190,17 @@ if ($schema->hasTable('submissions') && !$schema->hasColumn('submissions', 'brev
         $t->string('brevo_sync_error', 500)->nullable()->after('brevo_synced_at');
     });
     echo "Aggiunte colonne: submissions.brevo_synced_at, brevo_sync_error\n";
+}
+
+// --- submissions.notify_* / autoresponder_* (per installazioni preesistenti) ---
+if ($schema->hasTable('submissions') && !$schema->hasColumn('submissions', 'notify_sent_at')) {
+    $schema->table('submissions', function (Blueprint $t) {
+        $t->timestamp('notify_sent_at')->nullable()->after('brevo_sync_error');
+        $t->string('notify_error', 500)->nullable()->after('notify_sent_at');
+        $t->timestamp('autoresponder_sent_at')->nullable()->after('notify_error');
+        $t->string('autoresponder_error', 500)->nullable()->after('autoresponder_sent_at');
+    });
+    echo "Aggiunte colonne: submissions.notify_*, autoresponder_*\n";
 }
 
 // --- brevo_attributes ---

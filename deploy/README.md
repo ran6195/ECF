@@ -59,6 +59,7 @@ Nella document root di `ecf.edysma.com` carica una sola volta:
    - `APP_URL=https://ecf.edysma.com` e `APP_BASE_PATH=` (vuoto)
    - `JWT_SECRET` casuale e lungo
    - `DEPLOY_SECRET` = la stringa generata al punto 1
+   - `MAIL_*` = credenziali SMTP Aruba (`MAIL_HOST=vu000816.arubabiz.net`, `MAIL_PORT=465`, `MAIL_ENCRYPTION=ssl`, `MAIL_USERNAME=ecf@vu000816.arubabiz.net`, `MAIL_PASSWORD='...'`, `MAIL_FROM_ADDRESS=ecf@vu000816.arubabiz.net`)
 
 ### 3. Configura GitHub Secrets
 Nel repository GitHub (`ran6195/ECF`), apri **Settings → Secrets and variables → Actions → New repository secret**:
@@ -101,3 +102,5 @@ applicare **una volta** via phpMyAdmin, in ordine:
   (fascia oraria configurabile: ora inizio, ora fine, step in minuti).
 - `2026-09-28-add-brevo-integration.sql` — aggiunge `forms.brevo_*`,
   `submissions.brevo_*` e la tabella `brevo_attributes`.
+- `2026-12-05-add-email-notifications.sql` — aggiunge `forms.notify_*`,
+  `forms.autoresponder_*` e le colonne di esito invio su `submissions`.

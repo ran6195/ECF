@@ -9,7 +9,8 @@ declare(strict_types=1);
  * Lo schema rispecchia backend/database/migrate.php; il seed rispecchia
  * backend/database/seed.php (1 admin + form "Contatti" attivo).
  *
- * Uso:  php deploy/export-sql.php > deploy/database.sql
+ * Uso:  php deploy/export-sql.php > deploy/build/database.sql
+ *       php deploy/export-sql.php --fresh > deploy/build/database.sql   (aggiunge DROP TABLE IF EXISTS)
  *
  * Legge ADMIN_EMAIL/ADMIN_PASSWORD da backend/.env.production se presente,
  * altrimenti da backend/.env, con fallback ai default.
@@ -32,10 +33,17 @@ if (str_contains($adminPassword, '__')) {
     $adminPassword = 'password';
 }
 
+$fresh = in_array('--fresh', $argv ?? [], true);
+
 $hash = password_hash($adminPassword, PASSWORD_DEFAULT);
 $uuid = uuid_v4();
 
 $q = static fn (string $s): string => "'" . str_replace("'", "''", $s) . "'";
+
+$dropBlock = $fresh
+    ? "\n-- Modalità --fresh: elimina eventuali tabelle esistenti prima di ricrearle.\n"
+        . "DROP TABLE IF EXISTS `brevo_attributes`, `submissions`, `form_fields`, `forms`, `users`;\n"
+    : '';
 
 $sql = <<<SQL
 -- =====================================================================
@@ -43,7 +51,7 @@ $sql = <<<SQL
 -- Generato da deploy/export-sql.php — importare via phpMyAdmin.
 -- =====================================================================
 SET NAMES utf8mb4;
-SET FOREIGN_KEY_CHECKS = 0;
+SET FOREIGN_KEY_CHECKS = 0;{$dropBlock}
 
 -- --- users ---
 CREATE TABLE IF NOT EXISTS `users` (
@@ -73,6 +81,14 @@ CREATE TABLE IF NOT EXISTS `forms` (
   `brevo_api_key` VARCHAR(190) NULL,
   `brevo_list_id` INT UNSIGNED NULL,
   `brevo_field_mapping` JSON NULL,
+  `notify_enabled` TINYINT(1) NOT NULL DEFAULT 0,
+  `notify_recipients` JSON NULL,
+  `notify_subject` VARCHAR(190) NULL,
+  `notify_reply_to_field` VARCHAR(100) NULL,
+  `autoresponder_enabled` TINYINT(1) NOT NULL DEFAULT 0,
+  `autoresponder_email_field` VARCHAR(100) NULL,
+  `autoresponder_subject` VARCHAR(190) NULL,
+  `autoresponder_body` TEXT NULL,
   `status` ENUM('draft','active','disabled') NOT NULL DEFAULT 'draft',
   `created_at` TIMESTAMP NULL DEFAULT NULL,
   `updated_at` TIMESTAMP NULL DEFAULT NULL,
@@ -109,6 +125,10 @@ CREATE TABLE IF NOT EXISTS `submissions` (
   `user_agent` VARCHAR(255) NULL,
   `brevo_synced_at` TIMESTAMP NULL DEFAULT NULL,
   `brevo_sync_error` VARCHAR(500) NULL,
+  `notify_sent_at` TIMESTAMP NULL DEFAULT NULL,
+  `notify_error` VARCHAR(500) NULL,
+  `autoresponder_sent_at` TIMESTAMP NULL DEFAULT NULL,
+  `autoresponder_error` VARCHAR(500) NULL,
   `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   CONSTRAINT `submissions_form_id_foreign` FOREIGN KEY (`form_id`) REFERENCES `forms` (`id`) ON DELETE CASCADE

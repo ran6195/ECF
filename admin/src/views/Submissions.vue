@@ -13,6 +13,8 @@ const loading = ref(true)
 const error = ref('')
 const detail = ref(null)
 const brevoEnabled = ref(false)
+const notifyEnabled = ref(false)
+const autoresponderEnabled = ref(false)
 
 async function load(page = 1) {
   loading.value = true
@@ -23,6 +25,8 @@ async function load(page = 1) {
     fields.value = res.data.fields
     pagination.value = res.data.pagination
     brevoEnabled.value = !!res.data.brevo_enabled
+    notifyEnabled.value = !!res.data.notify_enabled
+    autoresponderEnabled.value = !!res.data.autoresponder_enabled
   } catch (e) {
     error.value = e.message
   } finally {
@@ -76,6 +80,8 @@ onMounted(() => load(1))
             <th>#</th>
             <th v-for="f in fields" :key="f.key">{{ f.label }}</th>
             <th v-if="brevoEnabled">Brevo</th>
+            <th v-if="notifyEnabled">Notifica</th>
+            <th v-if="autoresponderEnabled">Conferma</th>
             <th>Data</th>
             <th></th>
           </tr>
@@ -87,6 +93,16 @@ onMounted(() => load(1))
             <td v-if="brevoEnabled">
               <span v-if="s.brevo_synced_at" class="badge active" title="Sincronizzato">✓ Sincronizzato</span>
               <span v-else-if="s.brevo_sync_error" class="badge" style="background:#fee2e2;color:#991b1b" :title="s.brevo_sync_error">✗ Errore</span>
+              <span v-else class="muted small">—</span>
+            </td>
+            <td v-if="notifyEnabled">
+              <span v-if="s.notify_sent_at" class="badge active" :title="`Inviata: ${s.notify_sent_at}`">✓ Inviata</span>
+              <span v-else-if="s.notify_error" class="badge" style="background:#fee2e2;color:#991b1b" :title="s.notify_error">✗ Errore</span>
+              <span v-else class="muted small">—</span>
+            </td>
+            <td v-if="autoresponderEnabled">
+              <span v-if="s.autoresponder_sent_at" class="badge active" :title="`Inviata: ${s.autoresponder_sent_at}`">✓ Inviata</span>
+              <span v-else-if="s.autoresponder_error" class="badge" style="background:#fee2e2;color:#991b1b" :title="s.autoresponder_error">✗ Errore</span>
               <span v-else class="muted small">—</span>
             </td>
             <td class="small muted">{{ s.created_at }}</td>
@@ -128,6 +144,17 @@ onMounted(() => load(1))
           <div><strong>User agent:</strong> {{ detail.user_agent || '—' }}</div>
           <div><strong>Data:</strong> {{ detail.created_at }}</div>
         </div>
+        <div
+          v-if="detail.notify_sent_at || detail.notify_error || detail.autoresponder_sent_at || detail.autoresponder_error || detail.brevo_synced_at || detail.brevo_sync_error"
+          class="status-box small"
+        >
+          <div v-if="detail.notify_sent_at"><strong>Notifica email:</strong> ✓ inviata il {{ detail.notify_sent_at }}</div>
+          <div v-else-if="detail.notify_error" style="color:#991b1b"><strong>Notifica email (errore):</strong> {{ detail.notify_error }}</div>
+          <div v-if="detail.autoresponder_sent_at"><strong>Conferma utente:</strong> ✓ inviata il {{ detail.autoresponder_sent_at }}</div>
+          <div v-else-if="detail.autoresponder_error" style="color:#991b1b"><strong>Conferma utente (errore):</strong> {{ detail.autoresponder_error }}</div>
+          <div v-if="detail.brevo_synced_at"><strong>Brevo:</strong> ✓ sincronizzato il {{ detail.brevo_synced_at }}</div>
+          <div v-else-if="detail.brevo_sync_error" style="color:#991b1b"><strong>Brevo (errore):</strong> {{ detail.brevo_sync_error }}</div>
+        </div>
       </div>
     </div>
   </div>
@@ -137,4 +164,5 @@ onMounted(() => load(1))
 .modal-backdrop { position: fixed; inset: 0; background: rgba(15,23,42,.45); display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 50; }
 .modal { width: 100%; max-width: 560px; max-height: 85vh; overflow: auto; margin: 0; }
 .icon-btn { padding: 6px; }
+.status-box { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 4px; }
 </style>

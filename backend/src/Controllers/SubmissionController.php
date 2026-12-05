@@ -41,8 +41,10 @@ final class SubmissionController
             ],
             // Le chiavi dei campi: utile all'admin per costruire le colonne.
             'fields' => $form->fields->map(fn ($f) => ['key' => $f->key, 'label' => $f->label])->values(),
-            // Dice all'admin se mostrare la colonna di stato sincronizzazione Brevo.
+            // Dice all'admin quali colonne di stato integrazioni/email mostrare.
             'brevo_enabled' => $form->brevo_enabled,
+            'notify_enabled' => $form->notify_enabled,
+            'autoresponder_enabled' => $form->autoresponder_enabled,
         ]);
     }
 
@@ -97,6 +99,10 @@ final class SubmissionController
             'user_agent' => $s->user_agent,
             'brevo_synced_at' => optional($s->brevo_synced_at)->toDateTimeString(),
             'brevo_sync_error' => $s->brevo_sync_error,
+            'notify_sent_at' => optional($s->notify_sent_at)->toDateTimeString(),
+            'notify_error' => $s->notify_error,
+            'autoresponder_sent_at' => optional($s->autoresponder_sent_at)->toDateTimeString(),
+            'autoresponder_error' => $s->autoresponder_error,
             'created_at' => optional($s->created_at)->toDateTimeString(),
         ];
     }

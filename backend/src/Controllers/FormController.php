@@ -76,6 +76,14 @@ final class FormController
             'brevo_api_key' => $this->nullableStr($body['brevo_api_key'] ?? null),
             'brevo_list_id' => $this->nullableInt($body['brevo_list_id'] ?? null),
             'brevo_field_mapping' => $this->normalizeBrevoMapping($body['brevo_field_mapping'] ?? null, (array) ($body['fields'] ?? [])),
+            'notify_enabled' => !empty($body['notify_enabled']),
+            'notify_recipients' => $this->normalizeEmailList($body['notify_recipients'] ?? null),
+            'notify_subject' => $this->nullableStr($body['notify_subject'] ?? null),
+            'notify_reply_to_field' => $this->normalizeEmailFieldKey($body['notify_reply_to_field'] ?? null, (array) ($body['fields'] ?? [])),
+            'autoresponder_enabled' => !empty($body['autoresponder_enabled']),
+            'autoresponder_email_field' => $this->normalizeEmailFieldKey($body['autoresponder_email_field'] ?? null, (array) ($body['fields'] ?? [])),
+            'autoresponder_subject' => $this->nullableStr($body['autoresponder_subject'] ?? null),
+            'autoresponder_body' => $this->nullableStr($body['autoresponder_body'] ?? null),
             'status' => $body['status'] ?? 'draft',
         ]);
         $form->save();
@@ -114,6 +122,14 @@ final class FormController
             'brevo_api_key' => $this->nullableStr($body['brevo_api_key'] ?? null),
             'brevo_list_id' => $this->nullableInt($body['brevo_list_id'] ?? null),
             'brevo_field_mapping' => $this->normalizeBrevoMapping($body['brevo_field_mapping'] ?? null, (array) ($body['fields'] ?? [])),
+            'notify_enabled' => !empty($body['notify_enabled']),
+            'notify_recipients' => $this->normalizeEmailList($body['notify_recipients'] ?? null),
+            'notify_subject' => $this->nullableStr($body['notify_subject'] ?? null),
+            'notify_reply_to_field' => $this->normalizeEmailFieldKey($body['notify_reply_to_field'] ?? null, (array) ($body['fields'] ?? [])),
+            'autoresponder_enabled' => !empty($body['autoresponder_enabled']),
+            'autoresponder_email_field' => $this->normalizeEmailFieldKey($body['autoresponder_email_field'] ?? null, (array) ($body['fields'] ?? [])),
+            'autoresponder_subject' => $this->nullableStr($body['autoresponder_subject'] ?? null),
+            'autoresponder_body' => $this->nullableStr($body['autoresponder_body'] ?? null),
             'status' => $body['status'] ?? $form->status,
         ]);
         $form->save();
@@ -267,6 +283,14 @@ final class FormController
             'brevo_api_key' => $form->brevo_api_key,
             'brevo_list_id' => $form->brevo_list_id,
             'brevo_field_mapping' => $form->brevo_field_mapping,
+            'notify_enabled' => $form->notify_enabled,
+            'notify_recipients' => $form->notify_recipients,
+            'notify_subject' => $form->notify_subject,
+            'notify_reply_to_field' => $form->notify_reply_to_field,
+            'autoresponder_enabled' => $form->autoresponder_enabled,
+            'autoresponder_email_field' => $form->autoresponder_email_field,
+            'autoresponder_subject' => $form->autoresponder_subject,
+            'autoresponder_body' => $form->autoresponder_body,
             'status' => $form->status,
             'fields' => $form->fields->map(fn (FormField $f) => [
                 'id' => $f->id,
@@ -341,6 +365,33 @@ final class FormController
             }
         }
 
+        // Notifiche email ai destinatari: controlla sintassi di tutti gli indirizzi
+        // inseriti e richiede almeno un destinatario valido quando attiva.
+        $rawRecipients = is_array($body['notify_recipients'] ?? null) ? $body['notify_recipients'] : [];
+        $invalidRecipients = [];
+        foreach ($rawRecipients as $r) {
+            $addr = trim((string) $r);
+            if ($addr !== '' && filter_var($addr, FILTER_VALIDATE_EMAIL) === false) {
+                $invalidRecipients[] = $addr;
+            }
+        }
+        if ($invalidRecipients !== []) {
+            $errors['notify_recipients'][] = 'Indirizzi email non validi: ' . implode(', ', $invalidRecipients);
+        } elseif (!empty($body['notify_enabled']) && $this->normalizeEmailList($rawRecipients) === null) {
+            $errors['notify_recipients'][] = 'Inserisci almeno un indirizzo email destinatario valido.';
+        }
+
+        // Autoresponder: richiede campo di tipo Email e testo del messaggio.
+        if (!empty($body['autoresponder_enabled'])) {
+            $autoEmailKey = $this->normalizeEmailFieldKey($body['autoresponder_email_field'] ?? null, $incomingFields);
+            if ($autoEmailKey === null) {
+                $errors['autoresponder_email_field'][] = 'Seleziona un campo di tipo Email del form a cui inviare la conferma.';
+            }
+            if (trim((string) ($body['autoresponder_body'] ?? '')) === '') {
+                $errors['autoresponder_body'][] = 'Il testo dell\'email di conferma è obbligatorio.';
+            }
+        }
+
         $keys = [];
         foreach ((array) ($body['fields'] ?? []) as $i => $f) {
             $label = trim((string) ($f['label'] ?? ''));
@@ -376,6 +427,53 @@ final class FormController
         ), fn ($o) => $o !== ''));
 
         return $clean === [] ? null : $clean;
+    }
+
+    /**
+     * Normalizza un elenco di indirizzi email (trim, dedup case-insensitive, solo validi).
+     */
+    private function normalizeEmailList(mixed $value): ?array
+    {
+        if (!is_array($value)) {
+            return null;
+        }
+
+        $out = [];
+        $seen = [];
+        foreach ($value as $item) {
+            $email = trim((string) $item);
+            if ($email === '' || filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+                continue;
+            }
+            $lower = strtolower($email);
+            if (isset($seen[$lower])) {
+                continue;
+            }
+            $seen[$lower] = true;
+            $out[] = $email;
+        }
+
+        return $out === [] ? null : $out;
+    }
+
+    /**
+     * Restituisce la key solo se corrisponde a un campo di tipo `email` presente nel form.
+     * @param array<int, array<string, mixed>> $incomingFields
+     */
+    private function normalizeEmailFieldKey(mixed $value, array $incomingFields): ?string
+    {
+        $target = is_string($value) ? trim($value) : '';
+        if ($target === '') {
+            return null;
+        }
+
+        foreach ($incomingFields as $i => $f) {
+            if (($f['type'] ?? '') === 'email' && $this->slugKey((string) ($f['key'] ?? ''), (int) $i) === $target) {
+                return $target;
+            }
+        }
+
+        return null;
     }
 
     /**

@@ -1,0 +1,376 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Ecf\Services;
+
+use Ecf\Models\Form;
+use Ecf\Models\Submission;
+use Ecf\Support\Env;
+
+/**
+ * Costruisce e invia le email legate a un form:
+ *  - notifica ai destinatari configurati (riepilogo campi + Reply-To opzionale)
+ *  - autoresponder di conferma all'utente che ha compilato il form
+ *  - email di test dall'admin per verificare SMTP e deliverability
+ *
+ * I metodi build*() sono puri (senza I/O) per facilitare i test unitari.
+ */
+final class NotificationService
+{
+    public const DEFAULT_NOTIFY_SUBJECT = 'Nuova richiesta da {form_name}';
+    public const DEFAULT_AUTORESPONDER_SUBJECT = 'Abbiamo ricevuto la tua richiesta — {form_name}';
+
+    private MailerService $mailer;
+
+    public function __construct(?MailerService $mailer = null)
+    {
+        $this->mailer = $mailer ?? new MailerService();
+    }
+
+    /**
+     * Invia la notifica ai destinatari del form per una submission.
+     *
+     * @throws \RuntimeException
+     */
+    public function sendNotification(Form $form, Submission $submission): void
+    {
+        $recipients = is_array($form->notify_recipients) ? $form->notify_recipients : [];
+        if ($recipients === []) {
+            throw new \RuntimeException('Nessun destinatario configurato per la notifica.');
+        }
+
+        $submittedAt = $submission->created_at
+            ? $submission->created_at->format('d/m/Y H:i')
+            : date('d/m/Y H:i');
+
+        $message = $this->buildNotification(
+            $form,
+            is_array($submission->payload) ? $submission->payload : [],
+            $submission->source_url,
+            $submittedAt
+        );
+
+        $this->mailer->send(
+            $recipients,
+            $message['subject'],
+            $message['html'],
+            $message['text'],
+            $message['reply_to']
+        );
+    }
+
+    /**
+     * Invia l'email di conferma (autoresponder) all'utente che ha compilato il form.
+     *
+     * @throws \RuntimeException
+     */
+    public function sendAutoresponder(Form $form, Submission $submission): void
+    {
+        $message = $this->buildAutoresponder(
+            $form,
+            is_array($submission->payload) ? $submission->payload : []
+        );
+
+        $this->mailer->send(
+            $message['to'],
+            $message['subject'],
+            $message['html'],
+            $message['text']
+        );
+    }
+
+    /**
+     * Invia un'email di test per verificare la configurazione SMTP dall'admin.
+     *
+     * @throws \RuntimeException
+     */
+    public function sendTest(Form $form, string $recipient): void
+    {
+        $recipient = trim($recipient);
+        if ($recipient === '' || filter_var($recipient, FILTER_VALIDATE_EMAIL) === false) {
+            throw new \RuntimeException('Indirizzo email di test non valido.');
+        }
+
+        $host = trim((string) Env::get('MAIL_HOST', ''));
+        $port = Env::int('MAIL_PORT', 465);
+        $now = date('d/m/Y H:i:s');
+
+        $subject = '[Test ECF] Verifica posta in uscita — ' . $this->stripNewlines($form->name);
+        $formNameEsc = $this->e($form->name);
+        $hostEsc = $this->e($host . ':' . $port);
+        $nowEsc = $this->e($now);
+
+        $innerHtml = <<<HTML
+          <p style="margin:0 0 12px;">Questa è un'email di test inviata da <strong>ECF — Edysma Centralized Forms</strong> per verificare la configurazione della posta in uscita.</p>
+          <p style="margin:0 0 12px;"><strong>Form:</strong> {$formNameEsc}<br>
+          <strong>Server SMTP:</strong> {$hostEsc}<br>
+          <strong>Data/ora:</strong> {$nowEsc}</p>
+          <p style="margin:0;color:#4b5563;font-size:13px;">Se leggi questo messaggio, l'invio SMTP funziona correttamente.</p>
+        HTML;
+
+        $html = $this->wrapHtml('Test posta in uscita', $innerHtml);
+        $text = "Questa è un'email di test inviata da ECF — Edysma Centralized Forms.\n\n"
+            . "Form: {$form->name}\n"
+            . "Server SMTP: {$host}:{$port}\n"
+            . "Data/ora: {$now}\n\n"
+            . "Se leggi questo messaggio, l'invio SMTP funziona correttamente.\n";
+
+        $this->mailer->send($recipient, $subject, $html, $text);
+    }
+
+    /**
+     * Costruisce oggetto, corpo HTML/testo e Reply-To per la notifica.
+     *
+     * @param array<string, mixed> $payload
+     * @return array{subject: string, html: string, text: string, reply_to: ?string}
+     */
+    public function buildNotification(
+        Form $form,
+        array $payload,
+        ?string $sourceUrl = null,
+        ?string $submittedAt = null
+    ): array {
+        $subjectTpl = is_string($form->notify_subject) && trim($form->notify_subject) !== ''
+            ? $form->notify_subject
+            : self::DEFAULT_NOTIFY_SUBJECT;
+        $subject = $this->stripNewlines($this->interpolate($subjectTpl, $form, $payload, false));
+
+        $replyTo = null;
+        $replyField = is_string($form->notify_reply_to_field) ? trim($form->notify_reply_to_field) : '';
+        if ($replyField !== '') {
+            $candidate = trim((string) ($payload[$replyField] ?? ''));
+            if ($candidate !== '' && filter_var($candidate, FILTER_VALIDATE_EMAIL) !== false) {
+                $replyTo = $candidate;
+            }
+        }
+
+        $tableHtml = $this->renderSummaryTableHtml($form, $payload);
+        $summaryText = $this->renderSummaryText($form, $payload);
+
+        $metaPartsHtml = [];
+        $metaPartsText = [];
+        if ($submittedAt !== null && $submittedAt !== '') {
+            $metaPartsHtml[] = '<strong>Data:</strong> ' . $this->e($submittedAt);
+            $metaPartsText[] = 'Data: ' . $submittedAt;
+        }
+        if ($sourceUrl !== null && $sourceUrl !== '') {
+            $metaPartsHtml[] = '<strong>Pagina:</strong> ' . $this->e($sourceUrl);
+            $metaPartsText[] = 'Pagina: ' . $sourceUrl;
+        }
+        $metaHtml = $metaPartsHtml !== []
+            ? '<p style="margin:18px 0 0;padding-top:12px;border-top:1px solid #e5e7eb;color:#6b7280;font-size:12px;line-height:1.6;">' . implode('<br>', $metaPartsHtml) . '</p>'
+            : '';
+
+        $introHtml = '<p style="margin:0 0 16px;color:#374151;">È stata ricevuta una nuova compilazione per il form <strong>' . $this->e($form->name) . '</strong>:</p>';
+        $html = $this->wrapHtml($form->name, $introHtml . $tableHtml . $metaHtml);
+
+        $text = "Nuova compilazione ricevuta per: {$form->name}\n"
+            . str_repeat('-', 40) . "\n"
+            . $summaryText;
+        if ($metaPartsText !== []) {
+            $text .= "\n" . str_repeat('-', 40) . "\n" . implode("\n", $metaPartsText) . "\n";
+        }
+
+        return [
+            'subject' => $subject,
+            'html' => $html,
+            'text' => $text,
+            'reply_to' => $replyTo,
+        ];
+    }
+
+    /**
+     * Costruisce destinatario, oggetto e corpo HTML/testo per l'autoresponder.
+     *
+     * @param array<string, mixed> $payload
+     * @return array{to: string, subject: string, html: string, text: string}
+     * @throws \RuntimeException se manca un indirizzo email valido nel payload
+     */
+    public function buildAutoresponder(Form $form, array $payload): array
+    {
+        $emailKey = is_string($form->autoresponder_email_field) ? trim($form->autoresponder_email_field) : '';
+        $to = $emailKey !== '' && is_string($payload[$emailKey] ?? null)
+            ? trim($payload[$emailKey])
+            : '';
+
+        if ($to === '' || filter_var($to, FILTER_VALIDATE_EMAIL) === false) {
+            throw new \RuntimeException('Indirizzo email destinatario non disponibile per l\'autoresponder.');
+        }
+
+        $subjectTpl = is_string($form->autoresponder_subject) && trim($form->autoresponder_subject) !== ''
+            ? $form->autoresponder_subject
+            : self::DEFAULT_AUTORESPONDER_SUBJECT;
+        $subject = $this->stripNewlines($this->interpolate($subjectTpl, $form, $payload, false));
+
+        $bodyTpl = (string) ($form->autoresponder_body ?? '');
+
+        // Segnaposto speciale {riepilogo}: in HTML inserisce la tabella dei campi,
+        // in testo puro l'elenco "Label: valore". Il resto del testo è escapato
+        // prima della sostituzione così l'input utente non può mai iniettare HTML.
+        $summaryMarker = '__ECF_SUMMARY_BLOCK__';
+        $hasSummary = str_contains($bodyTpl, '{riepilogo}');
+        $bodyForHtml = $hasSummary ? str_replace('{riepilogo}', $summaryMarker, $bodyTpl) : $bodyTpl;
+
+        $escapedBody = $this->interpolate($this->e($bodyForHtml), $form, $payload, true);
+        $formattedHtml = '<div style="color:#1f2937;font-size:15px;line-height:1.6;">' . nl2br($escapedBody, false) . '</div>';
+        if ($hasSummary) {
+            $tableHtml = '<div style="margin:16px 0;">' . $this->renderSummaryTableHtml($form, $payload) . '</div>';
+            $formattedHtml = str_replace($summaryMarker, $tableHtml, $formattedHtml);
+        }
+
+        $html = $this->wrapHtml($form->name, $formattedHtml);
+
+        $textBody = $this->interpolate($bodyTpl, $form, $payload, false);
+        if ($hasSummary) {
+            $textBody = str_replace('{riepilogo}', "\n" . $this->renderSummaryText($form, $payload), $textBody);
+        }
+
+        return [
+            'to' => $to,
+            'subject' => $subject,
+            'html' => $html,
+            'text' => $textBody,
+        ];
+    }
+
+    /**
+     * Sostituisce `{form_name}` e `{chiave_campo}` in un singolo passaggio
+     * (evita doppia espansione se l'utente inserisce `{...}` in un campo).
+     *
+     * @param array<string, mixed> $payload
+     */
+    private function interpolate(string $template, Form $form, array $payload, bool $escapeHtml): string
+    {
+        return (string) preg_replace_callback('/\{([a-zA-Z0-9_]+)\}/', function (array $m) use ($form, $payload, $escapeHtml): string {
+            $token = $m[1];
+            if ($token === 'form_name') {
+                $val = (string) $form->name;
+            } elseif (array_key_exists($token, $payload)) {
+                $val = $this->formatValue($payload[$token]);
+            } else {
+                // Token non trovato (es. {riepilogo} o testo libero): lo lascia intatto.
+                return $m[0];
+            }
+
+            return $escapeHtml ? $this->e($val) : $val;
+        }, $template);
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     * @return array<int, array{label: string, value: string}>
+     */
+    private function summaryRows(Form $form, array $payload): array
+    {
+        $rows = [];
+        $seen = [];
+
+        foreach ($form->fields as $field) {
+            $key = $field->key;
+            $seen[$key] = true;
+            $raw = $payload[$key] ?? '';
+            if ($field->type === 'privacy_consent') {
+                $formatted = !empty($raw) ? 'Accettata' : 'Non accettata';
+            } else {
+                $formatted = $this->formatValue($raw);
+            }
+            $rows[] = ['label' => $field->label ?: $key, 'value' => $formatted];
+        }
+
+        // Eventuali chiavi residue nel payload non più presenti nei campi correnti.
+        foreach ($payload as $key => $raw) {
+            if (isset($seen[$key])) {
+                continue;
+            }
+            $rows[] = ['label' => (string) $key, 'value' => $this->formatValue($raw)];
+        }
+
+        return $rows;
+    }
+
+    /** @param array<string, mixed> $payload */
+    private function renderSummaryTableHtml(Form $form, array $payload): string
+    {
+        $rowsHtml = '';
+        foreach ($this->summaryRows($form, $payload) as $row) {
+            $labelEsc = $this->e($row['label']);
+            $valEsc = $row['value'] !== ''
+                ? nl2br($this->e($row['value']), false)
+                : '<span style="color:#9ca3af;">—</span>';
+            $rowsHtml .= <<<HTML
+              <tr>
+                <th align="left" valign="top" style="padding:10px 12px;border-bottom:1px solid #e5e7eb;background:#f9fafb;color:#374151;font-size:13px;font-weight:600;width:34%;">{$labelEsc}</th>
+                <td valign="top" style="padding:10px 12px;border-bottom:1px solid #e5e7eb;color:#111827;font-size:14px;">{$valEsc}</td>
+              </tr>
+            HTML;
+        }
+
+        return '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;border:1px solid #e5e7eb;border-radius:6px;overflow:hidden;">'
+            . $rowsHtml
+            . '</table>';
+    }
+
+    /** @param array<string, mixed> $payload */
+    private function renderSummaryText(Form $form, array $payload): string
+    {
+        $lines = [];
+        foreach ($this->summaryRows($form, $payload) as $row) {
+            $val = $row['value'] !== '' ? $row['value'] : '—';
+            $lines[] = $row['label'] . ': ' . $val;
+        }
+
+        return implode("\n", $lines) . "\n";
+    }
+
+    private function wrapHtml(string $title, string $innerHtml): string
+    {
+        $titleEsc = $this->e($title);
+
+        return <<<HTML
+        <!doctype html>
+        <html lang="it">
+        <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+        <body style="margin:0;padding:24px 12px;background:#f3f4f6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#111827;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+            <tr>
+              <td align="center">
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#ffffff;border:1px solid #e5e7eb;border-radius:10px;overflow:hidden;">
+                  <tr>
+                    <td style="padding:20px 24px;border-bottom:1px solid #e5e7eb;background:#f9fafb;">
+                      <h1 style="margin:0;font-size:18px;font-weight:700;color:#111827;">{$titleEsc}</h1>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td style="padding:24px;">
+                      {$innerHtml}
+                    </td>
+                  </tr>
+                </table>
+              </td>
+            </tr>
+          </table>
+        </body>
+        </html>
+        HTML;
+    }
+
+    private function formatValue(mixed $value): string
+    {
+        if (is_array($value)) {
+            return implode(', ', array_map('strval', $value));
+        }
+
+        return trim((string) ($value ?? ''));
+    }
+
+    private function stripNewlines(string $value): string
+    {
+        return trim((string) preg_replace('/[\r\n]+/', ' ', $value));
+    }
+
+    private function e(string $value): string
+    {
+        return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    }
+}
