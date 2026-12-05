@@ -1,86 +1,94 @@
-# Deploy su collaudo — edysma.net/testECF
+# Deploy produzione — ecf.edysma.com (Aruba senza SSH)
 
-Pacchetto **pre-buildato** (niente shell richiesta sul server): si costruisce in
-locale e si carica via FTP/SFTP. Admin e backend stanno nella **stessa
-sottocartella** `/testECF`:
+Il deploy è automatizzato con **GitHub Actions** (`.github/workflows/deploy.yml`):
+ad ogni `push` su `main` (o avvio manuale da *Actions → Run workflow*) GitHub:
+
+1. esegue i test PHPUnit (`composer test`); se un test fallisce, blocca il deploy;
+2. compila l'admin Vue e installa le dipendenze PHP di produzione (`--no-dev --optimize-autoloader`), snellendo `app/vendor/` (~1.000 file inutili rimossi);
+3. crea un **singolo archivio `release.zip`** (~1,5 MB, senza `app/.env`);
+4. lo invia via **HTTPS POST** con firma **HMAC-SHA256** e timestamp anti-replay allo script `deploy-hook.php` sul server Aruba, che estrae lo zip e sostituisce in modo atomico `assets/`, `app/src/`, `app/vendor/` e i file di root preservando sempre `app/.env`;
+5. verifica `GET https://ecf.edysma.com/health`.
+
+Admin e backend convivono sulla root del sottodominio `ecf.edysma.com`:
 
 ```
-https://edysma.net/testECF/            → pannello admin (SPA)
-https://edysma.net/testECF/embed.js    → loader per i siti terzi
-https://edysma.net/testECF/api/...     → API (gestite da Slim)
+https://ecf.edysma.com/            → pannello admin (SPA)
+https://ecf.edysma.com/embed.js    → loader per i siti terzi
+https://ecf.edysma.com/api/...     → API (gestite da Slim)
+https://ecf.edysma.com/health      → healthcheck
 ```
 
-## Struttura caricata sul server
+## Struttura sul server Aruba
 
 ```
-testECF/                 (radice della sottocartella)
+/ (document root di ecf.edysma.com)
 ├─ .htaccess             serve i file statici; instrada il resto a index.php
 ├─ index.html            admin SPA (build Vite)
 ├─ assets/               JS/CSS dell'admin
 ├─ embed.js              loader
-├─ index.php             front controller Slim (base path = /testECF)
+├─ index.php             front controller Slim
+├─ deploy-hook.php       ricevitore del deploy (caricato una tantum, mai sovrascritto)
 └─ app/                  codice backend NON servito (protetto da app/.htaccess)
-   ├─ src/  vendor/  database/
-   ├─ .env               configurazione di collaudo (DB, JWT, ...)
+   ├─ src/  vendor/
+   ├─ .env               configurazione di produzione (caricato una tantum, mai sovrascritto)
    └─ .htaccess          "Require all denied"
 ```
 
-L'admin parla con l'API sulla **stessa origine** ⇒ nessun problema di CORS. Il
-controllo origini resta attivo solo per gli **embed** sui siti terzi (whitelist
-`allowed_origins` per form).
-
 ---
 
-## Passi
+## Setup iniziale (una tantum)
 
-### 1. Configura l'ambiente di collaudo
+> **Importante:** se in precedenza avevi collegato il repository GitHub dal pannello
+> Aruba sulla stessa cartella di `ecf.edysma.com`, **scollegalo** prima di procedere,
+> altrimenti un pull dal pannello Aruba sovrascriverebbe i file buildati coi sorgenti grezzi.
+
+### 1. Genera un segreto di deploy
+In locale esegui:
 ```bash
-cp backend/.env.production.example backend/.env.production
-# poi compila: DB_DATABASE / DB_USERNAME / DB_PASSWORD (dal pannello hosting),
-# JWT_SECRET (stringa lunga e casuale), ADMIN_EMAIL, ADMIN_PASSWORD.
+openssl rand -hex 32
 ```
-> `APP_BASE_PATH=testECF` e `APP_URL=https://edysma.net/testECF` sono già impostati.
-> Se il DB di collaudo NON è su `localhost`, aggiorna anche `DB_HOST`.
+Conserva la stringa generata (64 caratteri esadecimali): va copiata sia in `app/.env` su Aruba sia su GitHub Secrets.
 
-### 2. Costruisci il pacchetto
+### 2. Prepara e carica i 3 file iniziali su Aruba (via FTP / File Manager)
+Nella document root di `ecf.edysma.com` carica una sola volta:
+
+1. `deploy-hook.php` ← da `deploy/templates/deploy-hook.php`
+2. `app/.htaccess` ← da `deploy/templates/htaccess-app`
+3. `app/.env` ← compilato a partire da `backend/.env.production.example` con:
+   - credenziali DB Aruba (`DB_HOST`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`)
+   - `APP_URL=https://ecf.edysma.com` e `APP_BASE_PATH=` (vuoto)
+   - `JWT_SECRET` casuale e lungo
+   - `DEPLOY_SECRET` = la stringa generata al punto 1
+
+### 3. Configura GitHub Secrets
+Nel repository GitHub (`ran6195/ECF`), apri **Settings → Secrets and variables → Actions → New repository secret**:
+
+- **`DEPLOY_SECRET`** *(obbligatorio)*: la stessa stringa inserita in `app/.env` su Aruba.
+- **`DEPLOY_URL`** *(opzionale)*: di default è `https://ecf.edysma.com/deploy-hook.php` (impostalo solo se cambi nome allo script o dominio).
+
+### 4. Inizializza il database (una tantum, se il DB è vuoto)
+In locale, con `backend/.env.production` compilato (gitignorato):
 ```bash
-bash deploy/build.sh
+php deploy/export-sql.php > deploy/build/database.sql
 ```
-Produce:
-- `deploy/build/testECF/` → contenuto da caricare nella sottocartella;
-- `deploy/build/database.sql` → schema + admin + form "Contatti".
+Apri **phpMyAdmin** su Aruba e importa `deploy/build/database.sql`. Crea le tabelle e l'utente admin.
 
-### 3. Inizializza il database (una tantum)
-Apri **phpMyAdmin** sul collaudo, seleziona il database di collaudo e importa
-`deploy/build/database.sql`. Crea le tabelle e l'utente admin.
-> Lo script usa `CREATE TABLE IF NOT EXISTS`: su DB già popolato non sovrascrive
-> nulla (per ripartire da zero, svuota prima le tabelle).
-
-### 4. Carica i file
-Via FTP/SFTP, copia **tutto il contenuto** di `deploy/build/testECF/` dentro la
-cartella `testECF/` del server (inclusi `.htaccess` e la cartella `app/`).
-> Verifica che il client FTP carichi anche i file nascosti (`.htaccess`, `app/.env`).
-
-### 5. Verifica
-- `https://edysma.net/testECF/api/embed/<UUID>/render` → HTML del form
-  (l'`<UUID>` è in coda a `database.sql`).
-- `https://edysma.net/testECF/` → login admin (credenziali da `.env.production`).
-- Nella lista form copia lo **snippet**: punterà già a
-  `https://edysma.net/testECF/embed.js` con `data-api=https://edysma.net/testECF`.
-
-### 6. Ripristina l'ambiente locale
-`build.sh` esegue `composer install --no-dev` (rimuove PHPUnit). Per tornare a
-sviluppare in locale:
-```bash
-( cd backend && composer install )
-```
+### 5. Lancia il primo deploy
+Fai `git push` su `main` oppure vai su GitHub → **Actions → Deploy produzione (ecf.edysma.com) → Run workflow**.
+Al termine verifica:
+- `https://ecf.edysma.com/health` → `{"success":true,"service":"ecf"}`
+- `https://ecf.edysma.com/` → login admin
 
 ---
 
 ## Aggiornamenti successivi
-Ripeti i passi 2 e 4 (ricostruisci e ricarica). La **3** serve solo la prima
-volta o se cambia lo schema. Se modifichi lo schema, aggiorna `app/` e applica le
-variazioni al DB (nuovo import mirato o ALTER via phpMyAdmin).
+
+- **Codice (backend / admin / `embed.js`):** basta fare `push` su `main` (o lanciare manualmente il workflow su GitHub Actions).
+- **Build locale manuale (opzionale):**
+  ```bash
+  bash deploy/build.sh
+  ( cd backend && composer install )   # ripristina PHPUnit in locale dopo --no-dev
+  ```
 
 ### Migrazioni schema su DB esistente
 Le variazioni di schema per DB già popolati stanno in `deploy/migrations/`. Da
@@ -91,8 +99,5 @@ applicare **una volta** via phpMyAdmin, in ordine:
   `forms.recaptcha_enabled/site_key/secret_key` e il tipo campo `privacy_consent`.
 - `2026-08-11-add-time-slot-field-type.sql` — aggiunge il tipo campo `time_slot`
   (fascia oraria configurabile: ora inizio, ora fine, step in minuti).
-
-## Cambiare sottocartella
-Modifica `BASE_PATH` in cima a `deploy/build.sh` e `APP_BASE_PATH` +
-`APP_URL` in `backend/.env.production` (e `VITE_API_BASE_URL` in
-`admin/.env.production`), poi ricostruisci.
+- `2026-09-28-add-brevo-integration.sql` — aggiunge `forms.brevo_*`,
+  `submissions.brevo_*` e la tabella `brevo_attributes`.

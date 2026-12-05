@@ -32,8 +32,8 @@ return (static function () {
 
     $app = AppFactory::create();
 
-    // Base path quando l'app vive in una sottocartella (es. /testECF su edysma.net).
-    // In locale resta vuoto e non viene impostato.
+    // Base path quando l'app vive in una sottocartella (es. /ecf).
+    // Su sottodominio dedicato (ecf.edysma.com) e in locale resta vuoto.
     $basePath = trim((string) Env::get('APP_BASE_PATH', ''));
     if ($basePath !== '') {
         $app->setBasePath('/' . trim($basePath, '/'));

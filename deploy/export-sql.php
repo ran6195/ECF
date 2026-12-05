@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 /**
- * Genera lo script SQL (schema + seed) da importare nel DB di collaudo via
+ * Genera lo script SQL (schema + seed) da importare nel DB di produzione via
  * phpMyAdmin, senza bisogno di shell sul server.
  *
  * Lo schema rispecchia backend/database/migrate.php; il seed rispecchia
@@ -25,7 +25,7 @@ if (file_exists($backend . '/' . $envFile)) {
     Dotenv::createImmutable($backend, $envFile)->safeLoad();
 }
 
-$adminEmail = $_ENV['ADMIN_EMAIL'] ?? 'admin@edysma.net';
+$adminEmail = $_ENV['ADMIN_EMAIL'] ?? 'admin@edysma.com';
 $adminPassword = $_ENV['ADMIN_PASSWORD'] ?? 'password';
 // Se la password è ancora un placeholder, usa un default sensato.
 if (str_contains($adminPassword, '__')) {
@@ -39,7 +39,7 @@ $q = static fn (string $s): string => "'" . str_replace("'", "''", $s) . "'";
 
 $sql = <<<SQL
 -- =====================================================================
--- ECF — Edysma Centralized Forms · schema + seed per il collaudo
+-- ECF — Edysma Centralized Forms · schema + seed per la produzione
 -- Generato da deploy/export-sql.php — importare via phpMyAdmin.
 -- =====================================================================
 SET NAMES utf8mb4;

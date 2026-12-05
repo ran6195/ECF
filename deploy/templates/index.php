@@ -3,13 +3,14 @@
 declare(strict_types=1);
 
 /**
- * Front controller di PRODUZIONE (collaudo edysma.net/testECF).
+ * Front controller di PRODUZIONE (https://ecf.edysma.com).
  *
- * Sta nella root della sottocartella, accanto all'admin (index.html, assets/)
- * e a embed.js. Il codice del backend (src, vendor, database, .env) vive nella
+ * Sta nella root del dominio, accanto all'admin (index.html, assets/)
+ * e a embed.js. Il codice del backend (src, vendor, .env) vive nella
  * cartella ./app, protetta da accesso diretto (vedi app/.htaccess).
  *
- * Il base path dell'app è impostato via APP_BASE_PATH nel .env.
+ * Se in futuro l'app venisse spostata in una sottocartella, il base path
+ * si configura via APP_BASE_PATH dentro app/.env.
  */
 
 require __DIR__ . '/app/vendor/autoload.php';

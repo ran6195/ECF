@@ -1,0 +1,92 @@
+name: Deploy produzione (ecf.edysma.com)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+# Evita che due push ravvicinati eseguano deploy concorrenti sullo stesso server.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup PHP 8.3
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, pdo_mysql, zip, curl
+          tools: composer:v2
+
+      - name: Setup Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: admin/package-lock.json
+
+      - name: Installa dipendenze backend ed esegui test PHPUnit
+        working-directory: backend
+        run: |
+          composer install --no-interaction --prefer-dist
+          composer test
+
+      - name: Build pacchetto release.zip
+        run: bash deploy/build.sh --ci
+
+      - name: Carica ed estrai release.zip su Aruba
+        env:
+          DEPLOY_URL: ${{ secrets.DEPLOY_URL }}
+          DEPLOY_SECRET: ${{ secrets.DEPLOY_SECRET }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "$DEPLOY_SECRET" ]; then
+            echo "✗ Secret DEPLOY_SECRET non configurato su GitHub (Settings → Secrets and variables → Actions)." >&2
+            exit 1
+          fi
+
+          TARGET_URL="${DEPLOY_URL:-https://ecf.edysma.com/deploy-hook.php}"
+          ZIP_FILE="deploy/build/release.zip"
+
+          TS="$(date +%s)"
+          ZIP_SHA="$(sha256sum "$ZIP_FILE" | awk '{print $1}')"
+          SIG="$(printf '%s.%s' "$TS" "$ZIP_SHA" | openssl dgst -sha256 -hmac "$DEPLOY_SECRET" | awk '{print $NF}')"
+
+          echo "▶ Invio $(du -h "$ZIP_FILE" | awk '{print $1}') a $TARGET_URL"
+
+          HTTP_CODE="$(curl -sS -o /tmp/deploy-response.txt -w '%{http_code}' \
+            -X POST "$TARGET_URL" \
+            -H 'Content-Type: application/zip' \
+            -H "X-Deploy-Timestamp: $TS" \
+            -H "X-Deploy-Signature: $SIG" \
+            --data-binary "@$ZIP_FILE" \
+            --connect-timeout 15 \
+            --max-time 120)"
+
+          echo "HTTP $HTTP_CODE"
+          cat /tmp/deploy-response.txt
+          echo ""
+
+          if [ "$HTTP_CODE" -ne 200 ]; then
+            echo "✗ Deploy fallito (HTTP $HTTP_CODE)." >&2
+            exit 1
+          fi
+
+      - name: Verifica /health post-deploy
+        env:
+          HEALTH_URL: ${{ vars.HEALTH_URL }}
+        run: |
+          set -euo pipefail
+          URL="${HEALTH_URL:-https://ecf.edysma.com/health}"
+          RESPONSE="$(curl -fsS --retry 3 --retry-delay 2 "$URL")"
+          echo "$RESPONSE"
+          echo "$RESPONSE" | grep -q '"success":true'

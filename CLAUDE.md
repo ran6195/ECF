@@ -31,8 +31,8 @@ php -S localhost:8080 -t public public/index.php # dev server (index.php fa anch
 npm install && npm run dev        # http://localhost:5173, login con le credenziali del seed
 npm run build
 
-# Deploy di collaudo (dalla radice)
-bash deploy/build.sh              # richiede backend/.env.production
+# Build pacchetto di deploy in locale (dalla radice)
+bash deploy/build.sh              # genera deploy/build/release.zip (+ database.sql se c'è backend/.env.production)
 ( cd backend && composer install )  # ripristina le dipendenze dev dopo il build (--no-dev le rimuove)
 ```
 
@@ -77,7 +77,7 @@ Logica condivisa tra render e validazione va in un service dedicato (vedi `TimeS
 
 ## Deploy
 
-Pacchetto pre-buildato per hosting gestito senza shell: `deploy/build.sh` produce `deploy/build/<BASE_PATH>/` (da caricare via FTP) e `deploy/build/database.sql`. Admin e API convivono nella stessa sottocartella, quindi l'admin parla con l'API in same-origin; il codice backend sta in `app/` protetto da `Require all denied`. La sottocartella è definita da `BASE_PATH` in `build.sh` + `APP_BASE_PATH`/`APP_URL` in `backend/.env.production` + `VITE_API_BASE_URL` in `admin/.env.production`: vanno cambiati insieme. `deploy/build/` è generato e gitignorato — non modificarlo a mano.
+Produzione su sottodominio dedicato `https://ecf.edysma.com` (Aruba gestito senza SSH; collaudo in locale). Il deploy è automatizzato da `.github/workflows/deploy.yml` (push su `main` + `workflow_dispatch`): esegue `composer test`, lancia `bash deploy/build.sh --ci` (che snellisce `app/vendor/` e produce il singolo archivio `deploy/build/release.zip` senza `app/.env`), lo invia via HTTPS POST con firma HMAC-SHA256 a `deploy-hook.php` sul server (caricato una tantum da `deploy/templates/deploy-hook.php`) e verifica `/health`. Admin e API convivono nella root del sottodominio (`APP_BASE_PATH` vuoto, same-origin); il codice backend sta in `app/` protetto da `Require all denied`, e `app/.env` (con `DEPLOY_SECRET`) resta fisso sul server e non viene mai sovrascritto. `deploy/build/` è generato e gitignorato — non modificarlo a mano.
 
 ## Convenzioni
 
