@@ -218,9 +218,7 @@ code {
   width: 100%;
 }
 .ed-app.is-collapsed .ed-brandbox {
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
+  justify-content: center;
   padding: 2px 0 12px;
 }
 .ed-brand-mark {
@@ -229,11 +227,6 @@ code {
 .ed-brand-mark img {
   width: 116px;
   height: auto;
-  display: block;
-}
-.ed-brand-mini img {
-  width: 34px;
-  height: 34px;
   display: block;
 }
 .ed-brandbox small {
