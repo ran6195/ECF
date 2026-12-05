@@ -86,6 +86,12 @@ return (static function () {
     $app->get('/api/mail/status', [MailController::class, 'status'])
         ->add(new AuthMiddleware())->add(new AdminCorsMiddleware());
 
+    // Tutte le submission trasversali ai form (filtrabili e paginabili; solo admin e super_admin).
+    $app->group('/api/submissions', function ($group) {
+        $group->get('', [SubmissionController::class, 'all']);
+        $group->get('/export', [SubmissionController::class, 'exportAll']);
+    })->add(new AuthMiddleware('view_all_submissions'))->add(new AdminCorsMiddleware());
+
     // Gestione utenti con gerarchia RBAC (solo admin e super_admin).
     $app->group('/api/users', function ($group) {
         $group->get('', [UserController::class, 'index']);

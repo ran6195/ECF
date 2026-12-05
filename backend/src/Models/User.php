@@ -181,6 +181,11 @@ class User extends Model
         return $this->hasAtLeast(self::ROLE_ADMIN);
     }
 
+    public function canViewAllSubmissions(): bool
+    {
+        return $this->hasAtLeast(self::ROLE_ADMIN);
+    }
+
     public function canManageApiKeys(): bool
     {
         return $this->isSuperAdmin();
@@ -202,6 +207,7 @@ class User extends Model
         return [
             'view_forms' => true,
             'view_submissions' => true,
+            'view_all_submissions' => $this->canViewAllSubmissions(),
             'edit_forms' => $this->canEditForms(),
             'publish_forms' => $this->canPublishForms(),
             'delete_forms' => $this->canDeleteForms(),

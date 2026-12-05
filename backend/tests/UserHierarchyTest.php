@@ -67,19 +67,22 @@ final class UserHierarchyTest extends TestCase
         // Super Admin: tutto true.
         $this->assertTrue($super->hasCapability('manage_api_keys'));
         $this->assertTrue($super->hasCapability('manage_users'));
+        $this->assertTrue($super->hasCapability('view_all_submissions'));
         $this->assertTrue($super->hasCapability('publish_forms'));
         $this->assertTrue($super->hasCapability('delete_forms'));
         $this->assertTrue($super->hasCapability('view_secrets'));
 
-        // Admin: gestisce form e utenti subordinati, ma NON Chiavi API.
+        // Admin: gestisce form, utenti subordinati e vista globale submission, ma NON Chiavi API.
         $this->assertFalse($admin->hasCapability('manage_api_keys'));
         $this->assertTrue($admin->hasCapability('manage_users'));
+        $this->assertTrue($admin->hasCapability('view_all_submissions'));
         $this->assertTrue($admin->hasCapability('publish_forms'));
         $this->assertTrue($admin->hasCapability('delete_forms'));
         $this->assertTrue($admin->hasCapability('view_secrets'));
 
-        // Editor: modifica form, ma non pubblica, non elimina, non vede segreti, non gestisce utenti/API.
+        // Editor: modifica form, ma non pubblica, non elimina, non vede segreti, non gestisce utenti/API/submission globali.
         $this->assertTrue($editor->hasCapability('edit_forms'));
+        $this->assertFalse($editor->hasCapability('view_all_submissions'));
         $this->assertFalse($editor->hasCapability('publish_forms'));
         $this->assertFalse($editor->hasCapability('delete_forms'));
         $this->assertFalse($editor->hasCapability('view_secrets'));
@@ -89,6 +92,7 @@ final class UserHierarchyTest extends TestCase
         // Viewer: sola lettura su form e submission.
         $this->assertTrue($viewer->hasCapability('view_forms'));
         $this->assertTrue($viewer->hasCapability('view_submissions'));
+        $this->assertFalse($viewer->hasCapability('view_all_submissions'));
         $this->assertFalse($viewer->hasCapability('edit_forms'));
         $this->assertFalse($viewer->hasCapability('publish_forms'));
         $this->assertFalse($viewer->hasCapability('delete_forms'));

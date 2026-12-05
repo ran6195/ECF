@@ -97,6 +97,20 @@ function doLogout() {
           </svg>
           <span v-if="!collapsed">Nuovo form</span>
         </router-link>
+        <router-link
+          v-if="can('view_all_submissions')"
+          :to="{ name: 'all-submissions' }"
+          active-class=""
+          exact-active-class=""
+          :aria-current="route.name === 'all-submissions' ? 'page' : undefined"
+          :title="collapsed ? 'Tutte le submission' : undefined"
+        >
+          <svg class="ed-icon" viewBox="0 0 24 24">
+            <path d="M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z" />
+            <path d="M3 13h5l2 3h4l2-3h5" />
+          </svg>
+          <span v-if="!collapsed">Submission</span>
+        </router-link>
 
         <template v-if="can('manage_users') || can('manage_api_keys')">
           <div v-if="!collapsed" class="ed-group">Amministrazione</div>

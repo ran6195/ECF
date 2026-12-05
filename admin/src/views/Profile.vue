@@ -15,7 +15,8 @@ const errors = ref({})
 
 const capabilityLabels = [
   { key: 'view_forms', label: 'Visualizza form e snippet' },
-  { key: 'view_submissions', label: 'Consulta ed esporta submission CSV' },
+  { key: 'view_submissions', label: 'Consulta ed esporta submission per form' },
+  { key: 'view_all_submissions', label: 'Vista globale filtrabile di tutte le submission' },
   { key: 'edit_forms', label: 'Crea, modifica e duplica form' },
   { key: 'publish_forms', label: 'Pubblica / disattiva form e configura integrazioni' },
   { key: 'delete_forms', label: 'Elimina form' },

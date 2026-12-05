@@ -8,6 +8,7 @@ const routes = [
   { path: '/forms/new', name: 'form-new', component: () => import('../views/FormBuilder.vue'), meta: { capability: 'edit_forms' } },
   { path: '/forms/:id', name: 'form-edit', component: () => import('../views/FormBuilder.vue'), props: true },
   { path: '/forms/:id/submissions', name: 'submissions', component: () => import('../views/Submissions.vue'), props: true },
+  { path: '/submissions', name: 'all-submissions', component: () => import('../views/AllSubmissions.vue'), meta: { capability: 'view_all_submissions' } },
   { path: '/users', name: 'users', component: () => import('../views/Users.vue'), meta: { capability: 'manage_users' } },
   { path: '/api-keys', name: 'api-keys', component: () => import('../views/ApiKeys.vue'), meta: { capability: 'manage_api_keys' } },
   { path: '/profile', name: 'profile', component: () => import('../views/Profile.vue') },
