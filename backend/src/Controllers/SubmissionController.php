@@ -6,6 +6,7 @@ namespace Ecf\Controllers;
 
 use Ecf\Models\Form;
 use Ecf\Models\Submission;
+use Ecf\Services\SubmissionImportService;
 use Ecf\Support\Response;
 use Illuminate\Database\Eloquent\Builder;
 use Psr\Http\Message\ResponseInterface as Response7;
@@ -192,8 +193,9 @@ final class SubmissionController
                 'total' => $total,
                 'last_page' => (int) ceil($total / $perPage) ?: 1,
             ],
-            // Le chiavi dei campi: utile all'admin per costruire le colonne.
-            'fields' => $form->fields->map(fn ($f) => ['key' => $f->key, 'label' => $f->label])->values(),
+            // Le chiavi dei campi: utile all'admin per costruire le colonne e la mappatura import.
+            'form_name' => $form->name,
+            'fields' => $form->fields->map(fn ($f) => ['key' => $f->key, 'label' => $f->label, 'type' => $f->type])->values(),
             // Dice all'admin quali colonne di stato integrazioni/email mostrare.
             'brevo_enabled' => $form->brevo_enabled,
             'notify_enabled' => $form->notify_enabled,
@@ -240,6 +242,48 @@ final class SubmissionController
             ->withHeader('Content-Type', 'text/csv; charset=utf-8')
             ->withHeader('Content-Disposition', 'attachment; filename="' . $filename . '"')
             ->withStatus(200);
+    }
+
+    /**
+     * POST /api/forms/{id}/submissions/import → importa lo storico submission da CSV/JSON
+     * (solo Admin e Super Admin; puro salvataggio storico, nessuna email o Brevo).
+     */
+    public function import(Request $request, Response7 $response, array $args): Response7
+    {
+        $form = Form::with('fields')->find((int) $args['id']);
+        if ($form === null) {
+            return Response::error($response, 'Form non trovato.', 404);
+        }
+
+        $body = (array) ($request->getParsedBody() ?? []);
+        $rows = is_array($body['rows'] ?? null) ? $body['rows'] : [];
+        $mapping = is_array($body['mapping'] ?? null) ? $body['mapping'] : [];
+        $skipDuplicates = array_key_exists('skip_duplicates', $body) ? !empty($body['skip_duplicates']) : true;
+        $filename = is_string($body['filename'] ?? null) ? trim($body['filename']) : null;
+        $format = is_string($body['format'] ?? null) ? trim($body['format']) : null;
+
+        try {
+            $summary = (new SubmissionImportService())->import(
+                $form,
+                $rows,
+                $mapping,
+                $skipDuplicates,
+                $filename,
+                $format
+            );
+        } catch (\InvalidArgumentException $e) {
+            return Response::validationError($response, ['import' => [$e->getMessage()]], $e->getMessage());
+        }
+
+        $parts = ["Importate {$summary['imported']} submission"];
+        if ($summary['skipped_duplicates'] > 0) {
+            $parts[] = "{$summary['skipped_duplicates']} duplicati saltati";
+        }
+        if ($summary['skipped_empty'] > 0) {
+            $parts[] = "{$summary['skipped_empty']} righe vuote ignorate";
+        }
+
+        return Response::success($response, $summary, implode(' · ', $parts) . '.', 201);
     }
 
     /**

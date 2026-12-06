@@ -1,0 +1,325 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Ecf\Tests;
+
+use Ecf\Controllers\SubmissionController;
+use Ecf\Middleware\AuthMiddleware;
+use Ecf\Models\AuditLog;
+use Ecf\Models\Form;
+use Ecf\Models\FormField;
+use Ecf\Models\Submission;
+use Ecf\Models\User;
+use Ecf\Services\Auditor;
+use Ecf\Services\SubmissionImportService;
+use Ecf\Support\Jwt;
+use Illuminate\Database\Capsule\Manager as Capsule;
+use Illuminate\Database\DatabaseTransactionsManager;
+use Illuminate\Database\Schema\Blueprint;
+use PHPUnit\Framework\TestCase;
+use Slim\Factory\AppFactory;
+use Slim\Psr7\Factory\ServerRequestFactory;
+
+/**
+ * Test per l'importazione storica di submission (es. migrazione da vecchi form Joomla!).
+ */
+final class SubmissionImportTest extends TestCase
+{
+    public static function setUpBeforeClass(): void
+    {
+        date_default_timezone_set('Europe/Rome');
+        $_ENV['JWT_SECRET'] = 'test-import-jwt-secret-key-32-chars-minimum!';
+        $_SERVER['JWT_SECRET'] = $_ENV['JWT_SECRET'];
+
+        $capsule = new Capsule();
+        $capsule->addConnection([
+            'driver' => 'sqlite',
+            'database' => ':memory:',
+            'prefix' => '',
+        ]);
+        $capsule->setAsGlobal();
+        $capsule->bootEloquent();
+
+        $txManager = new DatabaseTransactionsManager();
+        $capsule->getContainer()->instance('db.transactions', $txManager);
+        $capsule->getConnection()->setTransactionManager($txManager);
+
+        $schema = $capsule->schema();
+
+        $schema->create('users', function (Blueprint $t) {
+            $t->id();
+            $t->string('email', 190)->unique();
+            $t->string('name', 190)->nullable();
+            $t->string('password_hash', 255);
+            $t->string('role', 32)->default('viewer');
+            $t->boolean('is_active')->default(true);
+            $t->unsignedBigInteger('parent_id')->nullable();
+            $t->unsignedInteger('token_version')->default(1);
+            $t->timestamp('last_login_at')->nullable();
+            $t->timestamps();
+        });
+
+        $schema->create('forms', function (Blueprint $t) {
+            $t->id();
+            $t->string('uuid', 36)->unique();
+            $t->string('name', 190);
+            $t->boolean('notify_enabled')->default(false);
+            $t->text('notify_recipients')->nullable();
+            $t->boolean('autoresponder_enabled')->default(false);
+            $t->string('autoresponder_email_field', 100)->nullable();
+            $t->text('autoresponder_body')->nullable();
+            $t->boolean('brevo_enabled')->default(false);
+            $t->string('status', 20)->default('active');
+            $t->timestamps();
+        });
+
+        $schema->create('form_fields', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('form_id');
+            $t->string('key', 64);
+            $t->string('label', 190);
+            $t->string('type', 32);
+            $t->boolean('required')->default(false);
+            $t->integer('sort_order')->default(0);
+            $t->timestamps();
+        });
+
+        $schema->create('submissions', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('form_id');
+            $t->text('payload');
+            $t->string('source_url', 500)->nullable();
+            $t->string('ip', 45)->nullable();
+            $t->string('user_agent', 255)->nullable();
+            $t->timestamp('brevo_synced_at')->nullable();
+            $t->string('brevo_sync_error', 500)->nullable();
+            $t->timestamp('notify_sent_at')->nullable();
+            $t->string('notify_error', 500)->nullable();
+            $t->timestamp('autoresponder_sent_at')->nullable();
+            $t->string('autoresponder_error', 500)->nullable();
+            $t->timestamp('created_at')->nullable();
+        });
+
+        $schema->create('audit_logs', function (Blueprint $t) {
+            $t->id();
+            $t->string('created_at', 26);
+            $t->string('request_id', 36);
+            $t->string('channel', 10);
+            $t->string('category', 16);
+            $t->string('action', 100);
+            $t->unsignedBigInteger('user_id')->nullable();
+            $t->string('user_name', 190)->nullable();
+            $t->string('user_email', 190)->nullable();
+            $t->string('user_role', 32)->nullable();
+            $t->unsignedBigInteger('form_id')->nullable();
+            $t->string('subject_type', 40)->nullable();
+            $t->unsignedBigInteger('subject_id')->nullable();
+            $t->string('subject_label', 190)->nullable();
+            $t->string('method', 10)->nullable();
+            $t->string('url', 500)->nullable();
+            $t->smallInteger('status')->nullable();
+            $t->string('outcome', 12);
+            $t->unsignedInteger('duration_ms')->nullable();
+            $t->string('ip', 45)->nullable();
+            $t->string('user_agent', 255)->nullable();
+            $t->text('properties')->nullable();
+        });
+    }
+
+    protected function setUp(): void
+    {
+        Auditor::reset();
+        Capsule::table('audit_logs')->delete();
+        Capsule::table('submissions')->delete();
+        Capsule::table('form_fields')->delete();
+        Capsule::table('forms')->delete();
+        Capsule::table('users')->delete();
+    }
+
+    private function createFormWithFields(): Form
+    {
+        return Auditor::instance()->withoutAuditing(function (): Form {
+            $form = Form::create([
+                'uuid' => 'aaaaaaaa-1111-4222-8333-bbbbbbbbbbbb',
+                'name' => 'Contatti Joomla Migrato',
+                'status' => 'active',
+                // Anche se le integrazioni sono attive, l'import storico NON deve mai inviare nulla.
+                'notify_enabled' => true,
+                'notify_recipients' => ['info@edysma.test'],
+                'autoresponder_enabled' => true,
+                'autoresponder_email_field' => 'email',
+                'autoresponder_body' => 'Grazie!',
+                'brevo_enabled' => true,
+            ]);
+
+            FormField::create(['form_id' => $form->id, 'key' => 'nome', 'label' => 'Nome', 'type' => 'text', 'required' => true, 'sort_order' => 0]);
+            FormField::create(['form_id' => $form->id, 'key' => 'email', 'label' => 'Email', 'type' => 'email', 'required' => true, 'sort_order' => 1]);
+            FormField::create(['form_id' => $form->id, 'key' => 'interessi', 'label' => 'Interessi', 'type' => 'checkbox', 'required' => false, 'sort_order' => 2]);
+            FormField::create(['form_id' => $form->id, 'key' => 'privacy', 'label' => 'Privacy', 'type' => 'privacy_consent', 'required' => true, 'sort_order' => 3]);
+
+            return $form->fresh('fields');
+        });
+    }
+
+    private function createUser(string $role, string $email): User
+    {
+        return Auditor::instance()->withoutAuditing(fn () => User::create([
+            'email' => $email,
+            'name' => ucfirst($role),
+            'password_hash' => password_hash('Secret123!', PASSWORD_DEFAULT),
+            'role' => $role,
+            'is_active' => true,
+            'token_version' => 1,
+        ]));
+    }
+
+    public function testParseDateSupportsCommonJoomlaPhpMyAdminAndExcelFormats(): void
+    {
+        $this->assertSame('2023-05-14 09:30:00', SubmissionImportService::parseDate('2023-05-14 09:30:00'));
+        $this->assertSame('2023-05-14 00:00:00', SubmissionImportService::parseDate('2023-05-14'));
+        $this->assertSame('2023-05-14 09:30:15', SubmissionImportService::parseDate('14/05/2023 09:30:15'));
+        $this->assertSame('2023-05-14 00:00:00', SubmissionImportService::parseDate('14/05/2023'));
+        $this->assertSame('2023-05-14 09:30:00', SubmissionImportService::parseDate('14-05-2023 09:30'));
+        $this->assertNull(SubmissionImportService::parseDate('0000-00-00 00:00:00'));
+        $this->assertNull(SubmissionImportService::parseDate(''));
+    }
+
+    public function testHistoricalImportPreservesDatesExtraColumnsDeduplicatesAndSkipsIntegrations(): void
+    {
+        $form = $this->createFormWithFields();
+        $service = new SubmissionImportService();
+
+        $mapping = [
+            'nominativo' => 'field:nome',
+            'mail' => 'field:email',
+            'servizi' => 'field:interessi',
+            'citta_old' => 'extra:citta_old',
+            'created' => 'meta:created_at',
+            'ip_addr' => 'meta:ip',
+            'pagina' => 'meta:source_url',
+            'joomla_id' => 'ignore',
+        ];
+
+        $rows = [
+            // Riga 1: valida, senza campo privacy_consent (modalità storica permissiva) + colonna extra
+            [
+                'joomla_id' => '101',
+                'nominativo' => 'Mario Rossi',
+                'mail' => 'mario@esempio.it',
+                'servizi' => 'Web, SEO',
+                'citta_old' => 'Milano',
+                'created' => '15/03/2024 11:20:00',
+                'ip_addr' => '203.0.113.5',
+                'pagina' => 'https://vecchiosito.it/contatti',
+            ],
+            // Riga 2: duplicata identica della riga 1 nello stesso file → saltata
+            [
+                'joomla_id' => '101',
+                'nominativo' => '  mario rossi ',
+                'mail' => 'MARIO@esempio.it',
+                'servizi' => 'SEO, Web',
+                'citta_old' => 'Milano',
+                'created' => '2024-03-15 11:20:00',
+                'ip_addr' => '203.0.113.5',
+            ],
+            // Riga 3: completamente vuota → saltata
+            [
+                'joomla_id' => '102',
+                'nominativo' => '',
+                'mail' => '',
+                'servizi' => '',
+                'citta_old' => '',
+            ],
+            // Riga 4: seconda persona valida
+            [
+                'joomla_id' => '103',
+                'nominativo' => 'Giulia Bianchi',
+                'mail' => 'giulia@esempio.it',
+                'servizi' => '',
+                'citta_old' => 'Torino',
+                'created' => '2024-04-01 16:45:00',
+            ],
+        ];
+
+        $res1 = $service->import($form, $rows, $mapping, true, 'contatti_joomla.csv', 'csv');
+        Auditor::instance()->flush();
+
+        $this->assertSame(2, $res1['imported']);
+        $this->assertSame(1, $res1['skipped_duplicates']);
+        $this->assertSame(1, $res1['skipped_empty']);
+
+        $subs = Submission::where('form_id', $form->id)->orderBy('id')->get();
+        $this->assertCount(2, $subs);
+
+        $first = $subs[0];
+        $this->assertSame('Mario Rossi', $first->payload['nome']);
+        $this->assertSame('mario@esempio.it', $first->payload['email']);
+        $this->assertSame(['Web', 'SEO'], $first->payload['interessi']);
+        $this->assertSame('Milano', $first->payload['citta_old']);
+        $this->assertSame('2024-03-15 11:20:00', $first->created_at->format('Y-m-d H:i:s'));
+        $this->assertSame('203.0.113.5', $first->ip);
+        $this->assertSame('https://vecchiosito.it/contatti', $first->source_url);
+        // Nessuna integrazione eseguita
+        $this->assertNull($first->notify_sent_at);
+        $this->assertNull($first->autoresponder_sent_at);
+        $this->assertNull($first->brevo_synced_at);
+
+        // Audit log registrato con riepilogo
+        $audit = AuditLog::where('action', 'submissions.imported')->first();
+        $this->assertNotNull($audit);
+        $this->assertSame($form->id, $audit->form_id);
+        $this->assertSame(2, $audit->properties['imported'] ?? null);
+
+        // Re-import dello stesso identico file: tutti i record già presenti vengono saltati!
+        $res2 = $service->import($form, $rows, $mapping, true, 'contatti_joomla.csv', 'csv');
+        $this->assertSame(0, $res2['imported']);
+        $this->assertSame(3, $res2['skipped_duplicates']);
+        $this->assertSame(1, $res2['skipped_empty']);
+        $this->assertSame(2, Submission::where('form_id', $form->id)->count());
+    }
+
+    public function testImportEndpointRbacAllowsAdminAndDeniesEditorAndViewer(): void
+    {
+        $form = $this->createFormWithFields();
+        $admin = $this->createUser(User::ROLE_ADMIN, 'admin@edysma.test');
+        $editor = $this->createUser(User::ROLE_EDITOR, 'editor@edysma.test');
+        $viewer = $this->createUser(User::ROLE_VIEWER, 'viewer@edysma.test');
+
+        $app = AppFactory::create();
+        $app->addBodyParsingMiddleware();
+        $app->addRoutingMiddleware();
+        $app->post('/api/forms/{id:[0-9]+}/submissions/import', [SubmissionController::class, 'import'])
+            ->add(new AuthMiddleware('publish_forms'));
+
+        $payload = [
+            'rows' => [['nome' => 'Luca', 'email' => 'luca@esempio.it', 'data' => '2024-01-10 10:00:00']],
+            'mapping' => ['nome' => 'field:nome', 'email' => 'field:email', 'data' => 'meta:created_at'],
+            'skip_duplicates' => true,
+            'format' => 'csv',
+        ];
+
+        $makeReq = function (User $user) use ($form, $payload) {
+            $token = Jwt::issue([
+                'sub' => $user->id,
+                'email' => $user->email,
+                'role' => $user->normalizedRole(),
+                'tv' => 1,
+            ]);
+            return (new ServerRequestFactory())
+                ->createServerRequest('POST', "/api/forms/{$form->id}/submissions/import")
+                ->withHeader('Authorization', 'Bearer ' . $token)
+                ->withHeader('Content-Type', 'application/json')
+                ->withParsedBody($payload);
+        };
+
+        $this->assertSame(403, $app->handle($makeReq($editor))->getStatusCode());
+        $this->assertSame(403, $app->handle($makeReq($viewer))->getStatusCode());
+
+        $resAdmin = $app->handle($makeReq($admin));
+        $this->assertSame(201, $resAdmin->getStatusCode());
+        $body = json_decode((string) $resAdmin->getBody(), true);
+        $this->assertTrue($body['success']);
+        $this->assertSame(1, $body['data']['imported']);
+    }
+}

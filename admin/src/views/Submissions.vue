@@ -5,6 +5,7 @@ import { api } from '../api/client'
 import { useAuth } from '../api/auth'
 import { useToast } from '../composables/useToast'
 import { useSubmissionsLive } from '../composables/useSubmissionsLive'
+import SubmissionImportModal from '../components/SubmissionImportModal.vue'
 
 const route = useRoute()
 const { can } = useAuth()
@@ -14,9 +15,11 @@ const formId = route.params.id
 
 const items = ref([])
 const fields = ref([])
+const formName = ref('')
 const pagination = ref({ page: 1, per_page: 20, total: 0, last_page: 1 })
 const loading = ref(true)
 const detail = ref(null)
+const importModalOpen = ref(false)
 const brevoEnabled = ref(false)
 const notifyEnabled = ref(false)
 const autoresponderEnabled = ref(false)
@@ -27,6 +30,7 @@ async function load(page = 1, { silent = false } = {}) {
     const res = await api.get(`/api/forms/${formId}/submissions?page=${page}&per_page=20`)
     items.value = res.data.items
     fields.value = res.data.fields
+    formName.value = res.data.form_name || ''
     pagination.value = res.data.pagination
     brevoEnabled.value = !!res.data.brevo_enabled
     notifyEnabled.value = !!res.data.notify_enabled
@@ -78,7 +82,7 @@ onMounted(() => load(1))
     <div class="page-head">
       <div>
         <h1>Submission</h1>
-        <p>{{ pagination.total }} invii registrati per il form #{{ formId }}.</p>
+        <p>{{ pagination.total }} invii registrati per {{ formName ? `"${formName}"` : `il form #${formId}` }}.</p>
       </div>
       <div class="flex wrap">
         <button
@@ -90,6 +94,14 @@ onMounted(() => load(1))
         >
           <span class="live-dot" :class="{ active: live.liveEnabled.value }"></span>
           {{ live.liveEnabled.value ? 'Live (10s)' : 'Live in pausa' }}
+        </button>
+        <button
+          v-if="can('publish_forms')"
+          class="btn"
+          type="button"
+          @click="importModalOpen = true"
+        >
+          Importa CSV / JSON
         </button>
         <button class="btn secondary" type="button" @click="exportCsv">Esporta CSV</button>
         <router-link class="btn secondary" :to="{ name: 'form-edit', params: { id: formId } }">
@@ -103,7 +115,16 @@ onMounted(() => load(1))
 
     <div v-else class="card" style="padding:0;overflow:hidden">
       <div v-if="!items.length" style="padding:32px 20px;text-align:center" class="muted">
-        Nessuna submission ancora registrata per questo form.
+        <div>Nessuna submission ancora registrata per questo form.</div>
+        <button
+          v-if="can('publish_forms')"
+          class="btn small secondary"
+          type="button"
+          style="margin-top:12px"
+          @click="importModalOpen = true"
+        >
+          Importa storico da CSV / JSON
+        </button>
       </div>
 
       <div v-else class="table-wrap">
@@ -193,6 +214,15 @@ onMounted(() => load(1))
         </div>
       </div>
     </div>
+
+    <SubmissionImportModal
+      :open="importModalOpen"
+      :form-id="formId"
+      :form-name="formName"
+      :fields="fields"
+      @close="importModalOpen = false"
+      @imported="load(1)"
+    />
   </div>
 </template>
 

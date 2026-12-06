@@ -83,6 +83,7 @@ return (static function () {
         $group->post('/{id:[0-9]+}/duplicate', [FormController::class, 'duplicate'])->add(new AuthMiddleware('edit_forms'));
         $group->get('/{id:[0-9]+}/submissions', [SubmissionController::class, 'index']);
         $group->get('/{id:[0-9]+}/submissions/export', [SubmissionController::class, 'export']);
+        $group->post('/{id:[0-9]+}/submissions/import', [SubmissionController::class, 'import'])->add(new AuthMiddleware('publish_forms'));
         $group->post('/{id:[0-9]+}/brevo/test-connection', [BrevoController::class, 'testConnection'])->add(new AuthMiddleware('publish_forms'));
         $group->get('/{id:[0-9]+}/brevo/attributes', [BrevoController::class, 'attributes'])->add(new AuthMiddleware('publish_forms'));
         $group->post('/{id:[0-9]+}/mail/test', [MailController::class, 'test'])->add(new AuthMiddleware('publish_forms'));

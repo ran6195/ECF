@@ -79,6 +79,7 @@ final class AuditCatalog
         'form.published' => 'Pubblicazione form (stato attivo)',
         'form.unpublished' => 'Cambio stato form (bozza/disabilitato)',
         'form.duplicated' => 'Duplicazione form',
+        'submissions.imported' => 'Importazione storica submission',
 
         // --- Modifiche modelli (category: change) ---
         'form.created' => 'Creazione form',
@@ -118,6 +119,7 @@ final class AuditCatalog
         'POST /api/forms/{id:[0-9]+}/duplicate' => 'Duplicazione form',
         'GET /api/forms/{id:[0-9]+}/submissions' => 'Consultazione submission del form',
         'GET /api/forms/{id:[0-9]+}/submissions/export' => 'Export CSV submission del form',
+        'POST /api/forms/{id:[0-9]+}/submissions/import' => 'Importazione storica submission del form',
         'POST /api/forms/{id:[0-9]+}/brevo/test-connection' => 'Test connessione Brevo',
         'GET /api/forms/{id:[0-9]+}/brevo/attributes' => 'Lettura attributi Brevo',
         'POST /api/forms/{id:[0-9]+}/mail/test' => 'Invio email di test SMTP',
