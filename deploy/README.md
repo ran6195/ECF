@@ -59,7 +59,7 @@ Nella document root di `ecf.edysma.com` carica una sola volta:
    - `APP_URL=https://ecf.edysma.com` e `APP_BASE_PATH=` (vuoto)
    - `JWT_SECRET` casuale e lungo
    - `DEPLOY_SECRET` = la stringa generata al punto 1
-   - `MAIL_*` = credenziali SMTP Aruba (`MAIL_HOST=vu000816.arubabiz.net`, `MAIL_PORT=465`, `MAIL_ENCRYPTION=ssl`, `MAIL_USERNAME=ecf@vu000816.arubabiz.net`, `MAIL_PASSWORD='...'`, `MAIL_FROM_ADDRESS=ecf@vu000816.arubabiz.net`)
+   - `MAIL_*` = credenziali SMTP Aruba Business con mittente su dominio con SPF/DMARC valido (es. `MAIL_FROM_ADDRESS=ecf@edysma.com` / `noreply@edysma.com`; **evitare** domini tecnici tipo `@vu000816.arubabiz.net` privi di SPF/DMARC perché Gmail li blocca)
 
 ### 3. Configura GitHub Secrets
 Nel repository GitHub (`ran6195/ECF`), apri **Settings → Secrets and variables → Actions → New repository secret**:

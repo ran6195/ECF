@@ -139,7 +139,7 @@ final class NotificationService
         $replyTo = null;
         $replyField = is_string($form->notify_reply_to_field) ? trim($form->notify_reply_to_field) : '';
         if ($replyField !== '') {
-            $candidate = trim((string) ($payload[$replyField] ?? ''));
+            $candidate = trim((string) ($this->lookupPayloadValue($payload, $replyField) ?? ''));
             if ($candidate !== '' && filter_var($candidate, FILTER_VALIDATE_EMAIL) !== false) {
                 $replyTo = $candidate;
             }
@@ -190,9 +190,8 @@ final class NotificationService
     public function buildAutoresponder(Form $form, array $payload): array
     {
         $emailKey = is_string($form->autoresponder_email_field) ? trim($form->autoresponder_email_field) : '';
-        $to = $emailKey !== '' && is_string($payload[$emailKey] ?? null)
-            ? trim($payload[$emailKey])
-            : '';
+        $rawEmail = $emailKey !== '' ? $this->lookupPayloadValue($payload, $emailKey) : null;
+        $to = is_string($rawEmail) ? trim($rawEmail) : '';
 
         if ($to === '' || filter_var($to, FILTER_VALIDATE_EMAIL) === false) {
             throw new \RuntimeException('Indirizzo email destinatario non disponibile per l\'autoresponder.');
@@ -205,12 +204,13 @@ final class NotificationService
 
         $bodyTpl = (string) ($form->autoresponder_body ?? '');
 
-        // Segnaposto speciale {riepilogo}: in HTML inserisce la tabella dei campi,
-        // in testo puro l'elenco "Label: valore". Il resto del testo è escapato
-        // prima della sostituzione così l'input utente non può mai iniettare HTML.
+        // Segnaposto speciale {riepilogo} (supporta anche {Riepilogo}, { riepilogo }, {{riepilogo}}):
+        // in HTML inserisce la tabella dei campi, in testo puro l'elenco "Label: valore".
+        // Il resto del testo è escapato prima della sostituzione così l'input utente non può mai iniettare HTML.
+        $summaryPattern = '/(?:\{\{\s*riepilogo\s*\}\}|\{\s*riepilogo\s*\})/i';
         $summaryMarker = '__ECF_SUMMARY_BLOCK__';
-        $hasSummary = str_contains($bodyTpl, '{riepilogo}');
-        $bodyForHtml = $hasSummary ? str_replace('{riepilogo}', $summaryMarker, $bodyTpl) : $bodyTpl;
+        $hasSummary = preg_match($summaryPattern, $bodyTpl) === 1;
+        $bodyForHtml = $hasSummary ? (string) preg_replace($summaryPattern, $summaryMarker, $bodyTpl) : $bodyTpl;
 
         $escapedBody = $this->interpolate($this->e($bodyForHtml), $form, $payload, true);
         $formattedHtml = '<div style="color:#1f2937;font-size:15px;line-height:1.6;">' . nl2br($escapedBody, false) . '</div>';
@@ -221,9 +221,10 @@ final class NotificationService
 
         $html = $this->wrapHtml($form->name, $formattedHtml);
 
-        $textBody = $this->interpolate($bodyTpl, $form, $payload, false);
+        $bodyForText = $hasSummary ? (string) preg_replace($summaryPattern, $summaryMarker, $bodyTpl) : $bodyTpl;
+        $textBody = $this->interpolate($bodyForText, $form, $payload, false);
         if ($hasSummary) {
-            $textBody = str_replace('{riepilogo}', "\n" . $this->renderSummaryText($form, $payload), $textBody);
+            $textBody = str_replace($summaryMarker, "\n" . $this->renderSummaryText($form, $payload), $textBody);
         }
 
         return [
@@ -238,23 +239,120 @@ final class NotificationService
      * Sostituisce `{form_name}` e `{chiave_campo}` in un singolo passaggio
      * (evita doppia espansione se l'utente inserisce `{...}` in un campo).
      *
+     * Tollera varianti comuni nei template: maiuscole/minuscole (`{Nome}`),
+     * spazi interni (`{ nome }`), doppie graffe (`{{nome}}`) e, come fallback,
+     * la label normalizzata del campo quando non combacia con la sua `key`.
+     *
      * @param array<string, mixed> $payload
      */
     private function interpolate(string $template, Form $form, array $payload, bool $escapeHtml): string
     {
-        return (string) preg_replace_callback('/\{([a-zA-Z0-9_]+)\}/', function (array $m) use ($form, $payload, $escapeHtml): string {
-            $token = $m[1];
-            if ($token === 'form_name') {
-                $val = (string) $form->name;
-            } elseif (array_key_exists($token, $payload)) {
-                $val = $this->formatValue($payload[$token]);
-            } else {
-                // Token non trovato (es. {riepilogo} o testo libero): lo lascia intatto.
-                return $m[0];
+        // Indice normalizzato delle chiavi del payload (case-insensitive + slug).
+        $normalizedPayload = [];
+        foreach ($payload as $k => $v) {
+            $kStr = (string) $k;
+            $lower = strtolower($kStr);
+            if (!array_key_exists($lower, $normalizedPayload)) {
+                $normalizedPayload[$lower] = $v;
             }
+            $slug = $this->normalizeToken($kStr);
+            if ($slug !== '' && !array_key_exists($slug, $normalizedPayload)) {
+                $normalizedPayload[$slug] = $v;
+            }
+        }
 
-            return $escapeHtml ? $this->e($val) : $val;
-        }, $template);
+        // Fallback sulle label dei campi del form (es. label "Nome" con key "first_name").
+        $labelToValue = [];
+        foreach ($form->fields as $field) {
+            $labelSlug = $this->normalizeToken((string) $field->label);
+            if ($labelSlug === '' || array_key_exists($labelSlug, $labelToValue)) {
+                continue;
+            }
+            $fieldKey = (string) $field->key;
+            if (array_key_exists($fieldKey, $payload)) {
+                $labelToValue[$labelSlug] = $payload[$fieldKey];
+            } else {
+                $fieldKeySlug = $this->normalizeToken($fieldKey);
+                if ($fieldKeySlug !== '' && array_key_exists($fieldKeySlug, $normalizedPayload)) {
+                    $labelToValue[$labelSlug] = $normalizedPayload[$fieldKeySlug];
+                }
+            }
+        }
+
+        return (string) preg_replace_callback(
+            '/(?:\{\{\s*([a-zA-Z0-9_\-]+)\s*\}\}|\{\s*([a-zA-Z0-9_\-]+)\s*\})/',
+            function (array $m) use ($form, $payload, $normalizedPayload, $labelToValue, $escapeHtml): string {
+                $rawToken = $m[1] !== '' ? $m[1] : $m[2];
+                $lower = strtolower($rawToken);
+                $slug = $this->normalizeToken($rawToken);
+
+                if ($slug === 'form_name') {
+                    $val = (string) $form->name;
+                } elseif (array_key_exists($rawToken, $payload)) {
+                    $val = $this->formatValue($payload[$rawToken]);
+                } elseif (array_key_exists($lower, $normalizedPayload)) {
+                    $val = $this->formatValue($normalizedPayload[$lower]);
+                } elseif ($slug !== '' && array_key_exists($slug, $normalizedPayload)) {
+                    $val = $this->formatValue($normalizedPayload[$slug]);
+                } elseif ($slug !== '' && array_key_exists($slug, $labelToValue)) {
+                    $val = $this->formatValue($labelToValue[$slug]);
+                } else {
+                    // Token non trovato (es. testo libero): lo lascia intatto.
+                    return $m[0];
+                }
+
+                return $escapeHtml ? $this->e($val) : $val;
+            },
+            $template
+        );
+    }
+
+    /**
+     * Cerca una chiave nel payload con fallback case-insensitive/slug.
+     *
+     * @param array<string, mixed> $payload
+     */
+    private function lookupPayloadValue(array $payload, string $key): mixed
+    {
+        if (array_key_exists($key, $payload)) {
+            return $payload[$key];
+        }
+
+        $targetSlug = $this->normalizeToken($key);
+        if ($targetSlug === '') {
+            return null;
+        }
+
+        foreach ($payload as $k => $v) {
+            if ($this->normalizeToken((string) $k) === $targetSlug) {
+                return $v;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Normalizza un token o una label in slug ASCII minuscolo (`Nome e Cognome` → `nome_e_cognome`).
+     */
+    private function normalizeToken(string $value): string
+    {
+        $value = trim($value);
+        if ($value === '') {
+            return '';
+        }
+
+        $value = strtr($value, [
+            'à' => 'a', 'á' => 'a', 'â' => 'a', 'ã' => 'a', 'ä' => 'a', 'À' => 'a', 'Á' => 'a', 'Â' => 'a', 'Ä' => 'a',
+            'è' => 'e', 'é' => 'e', 'ê' => 'e', 'ë' => 'e', 'È' => 'e', 'É' => 'e', 'Ê' => 'e', 'Ë' => 'e',
+            'ì' => 'i', 'í' => 'i', 'î' => 'i', 'ï' => 'i', 'Ì' => 'i', 'Í' => 'i', 'Î' => 'i', 'Ï' => 'i',
+            'ò' => 'o', 'ó' => 'o', 'ô' => 'o', 'õ' => 'o', 'ö' => 'o', 'Ò' => 'o', 'Ó' => 'o', 'Ô' => 'o', 'Ö' => 'o',
+            'ù' => 'u', 'ú' => 'u', 'û' => 'u', 'ü' => 'u', 'Ù' => 'u', 'Ú' => 'u', 'Û' => 'u', 'Ü' => 'u',
+        ]);
+        $value = strtolower($value);
+        $value = (string) preg_replace('/[^a-z0-9_]+/', '_', $value);
+
+        return trim($value, '_');
     }
 
     /**

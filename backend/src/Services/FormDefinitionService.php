@@ -710,7 +710,12 @@ final class FormDefinitionService
     /** @param array<int, mixed> $incomingFields */
     private function normalizeEmailFieldKey(mixed $value, array $incomingFields): ?string
     {
-        $target = is_string($value) ? trim($value) : '';
+        $raw = is_string($value) ? trim($value) : '';
+        if ($raw === '') {
+            return null;
+        }
+
+        $target = trim((string) preg_replace('/[^a-z0-9_]+/', '_', strtolower($raw)), '_');
         if ($target === '') {
             return null;
         }

@@ -154,4 +154,41 @@ final class NotificationServiceTest extends TestCase
         $this->assertFalse($form->notifyActive());
         $this->assertFalse($form->autoresponderActive());
     }
+
+    public function testInterpolationSupportsCaseInsensitiveSpacesDoubleBracesAndLabelFallback(): void
+    {
+        $form = Support::makeForm(
+            [
+                ['key' => 'first_name', 'label' => 'Nome', 'type' => 'text'],
+                ['key' => 'email', 'label' => 'Indirizzo Email', 'type' => 'email'],
+            ],
+            [
+                'name' => 'Contatto Rapid',
+                'notify_subject' => 'Lead da {{ Nome }} — { FORM_NAME } ({ first_name })',
+                'autoresponder_enabled' => true,
+                'autoresponder_email_field' => 'Email',
+                'autoresponder_subject' => 'Ciao {NOME}!',
+                'autoresponder_body' => "Gentile {{ nome }},\nemail: {indirizzo_email}\n\n{{ Riepilogo }}",
+            ]
+        );
+
+        $payload = [
+            'first_name' => 'Francesco',
+            'email' => 'fcorsanello@edysma.com',
+        ];
+
+        $service = new NotificationService();
+
+        $notif = $service->buildNotification($form, $payload);
+        $this->assertSame('Lead da Francesco — Contatto Rapid (Francesco)', $notif['subject']);
+
+        $auto = $service->buildAutoresponder($form, $payload);
+        $this->assertSame('fcorsanello@edysma.com', $auto['to']);
+        $this->assertSame('Ciao Francesco!', $auto['subject']);
+        $this->assertStringContainsString('Gentile Francesco,', $auto['html']);
+        $this->assertStringContainsString('email: fcorsanello@edysma.com', $auto['html']);
+        $this->assertStringNotContainsString('Riepilogo', $auto['html']);
+        $this->assertStringContainsString('<table', $auto['html']);
+        $this->assertStringContainsString('Nome: Francesco', $auto['text']);
+    }
 }

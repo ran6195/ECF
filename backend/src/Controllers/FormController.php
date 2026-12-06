@@ -561,7 +561,14 @@ final class FormController
      */
     private function normalizeEmailFieldKey(mixed $value, array $incomingFields): ?string
     {
-        $target = is_string($value) ? trim($value) : '';
+        $raw = is_string($value) ? trim($value) : '';
+        if ($raw === '') {
+            return null;
+        }
+
+        // Normalizza anche il target: evita che una key digitata con maiuscole/spazi
+        // (es. "Email") venga scartata prima della slugificazione del campo.
+        $target = trim((string) preg_replace('/[^a-z0-9_]+/', '_', strtolower($raw)), '_');
         if ($target === '') {
             return null;
         }
@@ -649,7 +656,7 @@ final class FormController
         $out = [];
         foreach ($value as $attr => $fieldKey) {
             $attr = trim((string) $attr);
-            $fieldKey = trim((string) $fieldKey);
+            $fieldKey = trim((string) preg_replace('/[^a-z0-9_]+/', '_', strtolower(trim((string) $fieldKey))), '_');
             if ($attr !== '' && $fieldKey !== '' && in_array($fieldKey, $validKeys, true)) {
                 $out[$attr] = $fieldKey;
             }

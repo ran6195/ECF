@@ -71,7 +71,61 @@ const brevoConfigured = computed(() => !!(
   form.brevo_api_key && form.brevo_list_id && form.brevo_field_mapping && form.brevo_field_mapping.EMAIL
 ))
 
-const emailFields = computed(() => form.fields.filter((f) => f.type === 'email' && f.key))
+function slugKey(raw, index) {
+  const clean = String(raw || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9_]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+  return clean || `field_${index + 1}`
+}
+
+const emailFields = computed(() =>
+  form.fields
+    .map((f, idx) => ({ ...f, resolvedKey: slugKey(f.key, idx) }))
+    .filter((f) => f.type === 'email' && f.resolvedKey)
+)
+
+// Segnaposto reali disponibili per il form corrente (mostrati come chip cliccabili).
+const placeholderChips = computed(() => {
+  const chips = [{ token: '{form_name}', label: 'Nome form' }]
+  const seen = new Set(['form_name'])
+  form.fields.forEach((f, idx) => {
+    const key = slugKey(f.key, idx)
+    if (!key || seen.has(key)) return
+    seen.add(key)
+    chips.push({ token: `{${key}}`, label: f.label || key })
+  })
+  return chips
+})
+
+const autoresponderBodyChips = computed(() => [
+  ...placeholderChips.value,
+  { token: '{riepilogo}', label: 'Tabella riepilogo' },
+])
+
+const autoresponderBodyEl = ref(null)
+
+function insertPlaceholder(targetField, token) {
+  if (targetField === 'autoresponder_body' && autoresponderBodyEl.value) {
+    const el = autoresponderBodyEl.value
+    const current = String(form.autoresponder_body || '')
+    const start = el.selectionStart ?? current.length
+    const end = el.selectionEnd ?? current.length
+    form.autoresponder_body = current.slice(0, start) + token + current.slice(end)
+    requestAnimationFrame(() => {
+      el.focus()
+      const pos = start + token.length
+      el.setSelectionRange(pos, pos)
+    })
+    return
+  }
+
+  const current = String(form[targetField] || '')
+  const sep = current && !current.endsWith(' ') ? ' ' : ''
+  form[targetField] = current + sep + token
+}
 
 const activeIntegrationsCount = computed(() => {
   let n = 0
@@ -220,7 +274,10 @@ async function load() {
   try {
     const res = await api.get(`/api/forms/${route.params.id}`)
     const { style, fields, ...rest } = res.data
-    Object.assign(form, rest)
+    Object.assign(form, rest, {
+      notify_reply_to_field: rest.notify_reply_to_field || '',
+      autoresponder_email_field: rest.autoresponder_email_field || '',
+    })
     applyStyle(style)
     hydrateFields(fields, false)
     originsText.value = Array.isArray(res.data.allowed_origins) ? res.data.allowed_origins.join('\n') : ''
@@ -291,7 +348,10 @@ async function save() {
       : await api.post('/api/forms', payload)
 
     const { style, fields, ...rest } = res.data
-    Object.assign(form, rest)
+    Object.assign(form, rest, {
+      notify_reply_to_field: rest.notify_reply_to_field || '',
+      autoresponder_email_field: rest.autoresponder_email_field || '',
+    })
     applyStyle(style)
     hydrateFields(fields, true)
     originsText.value = Array.isArray(res.data.allowed_origins) ? res.data.allowed_origins.join('\n') : ''
@@ -572,13 +632,25 @@ onUnmounted(() => {
                   <label class="field-label small">Reply-To (opzionale)</label>
                   <select v-model="form.notify_reply_to_field">
                     <option value="">Nessuno (rispondi al mittente SMTP)</option>
-                    <option v-for="f in emailFields" :key="f.key" :value="f.key">{{ f.label || f.key }} ({{ f.key }})</option>
+                    <option v-for="f in emailFields" :key="f.resolvedKey" :value="f.resolvedKey">{{ f.label || f.resolvedKey }} ({{ f.resolvedKey }})</option>
                   </select>
                 </div>
               </div>
-              <p class="muted small" style="margin:0">
-                Segnaposto supportati nell'oggetto: <code>{form_name}</code> o <code>{chiave_campo}</code> (es. <code>{nome}</code>).
-              </p>
+              <div class="placeholder-bar">
+                <span class="muted small">Segnaposto disponibili (clicca per inserire nell'oggetto):</span>
+                <div class="placeholder-chips">
+                  <button
+                    v-for="c in placeholderChips"
+                    :key="`ns-${c.token}`"
+                    type="button"
+                    class="ph-chip"
+                    :title="`Inserisci ${c.token} (${c.label})`"
+                    @click="insertPlaceholder('notify_subject', c.token)"
+                  >
+                    <code>{{ c.token }}</code>
+                  </button>
+                </div>
+              </div>
             </div>
 
             <div class="sub-block">
@@ -595,21 +667,45 @@ onUnmounted(() => {
                     <label class="field-label small">Campo Email destinatario <span style="color:var(--ed-high)">*</span></label>
                     <select v-model="form.autoresponder_email_field">
                       <option value="">— Seleziona campo email —</option>
-                      <option v-for="f in emailFields" :key="f.key" :value="f.key">{{ f.label || f.key }} ({{ f.key }})</option>
+                      <option v-for="f in emailFields" :key="f.resolvedKey" :value="f.resolvedKey">{{ f.label || f.resolvedKey }} ({{ f.resolvedKey }})</option>
                     </select>
                     <p v-if="fieldErrors.autoresponder_email_field" class="alert error small" style="margin-top:6px">{{ fieldErrors.autoresponder_email_field[0] }}</p>
                   </div>
                   <div class="form-row">
                     <label class="field-label small">Oggetto (opzionale)</label>
                     <input v-model="form.autoresponder_subject" placeholder="Abbiamo ricevuto la tua richiesta — {form_name}" />
+                    <div class="placeholder-chips" style="margin-top:6px">
+                      <button
+                        v-for="c in placeholderChips"
+                        :key="`as-${c.token}`"
+                        type="button"
+                        class="ph-chip"
+                        :title="`Inserisci ${c.token} (${c.label}) nell'oggetto`"
+                        @click="insertPlaceholder('autoresponder_subject', c.token)"
+                      >
+                        <code>{{ c.token }}</code>
+                      </button>
+                    </div>
                   </div>
                 </div>
                 <div class="form-row" style="margin-bottom:0">
                   <label class="field-label small">Testo del messaggio <span style="color:var(--ed-high)">*</span></label>
-                  <textarea v-model="form.autoresponder_body" rows="4" placeholder="Ciao {nome},&#10;&#10;abbiamo ricevuto la tua richiesta e ti risponderemo al più presto.&#10;&#10;{riepilogo}"></textarea>
-                  <p class="muted small" style="margin:4px 0 0">
-                    Segnaposto: <code>{form_name}</code>, <code>{chiave_campo}</code> e <code>{riepilogo}</code>.
-                  </p>
+                  <textarea ref="autoresponderBodyEl" v-model="form.autoresponder_body" rows="4" placeholder="Ciao {nome},&#10;&#10;abbiamo ricevuto la tua richiesta e ti risponderemo al più presto.&#10;&#10;{riepilogo}"></textarea>
+                  <div class="placeholder-bar" style="margin-top:6px">
+                    <span class="muted small">Segnaposto disponibili (clicca per inserire nel testo):</span>
+                    <div class="placeholder-chips">
+                      <button
+                        v-for="c in autoresponderBodyChips"
+                        :key="`ab-${c.token}`"
+                        type="button"
+                        class="ph-chip"
+                        :title="`Inserisci ${c.token} (${c.label})`"
+                        @click="insertPlaceholder('autoresponder_body', c.token)"
+                      >
+                        <code>{{ c.token }}</code>
+                      </button>
+                    </div>
+                  </div>
                   <p v-if="fieldErrors.autoresponder_body" class="alert error small" style="margin-top:6px">{{ fieldErrors.autoresponder_body[0] }}</p>
                 </div>
               </div>
@@ -836,6 +932,37 @@ onUnmounted(() => {
   background: var(--ed-surface-alt);
   border: 1px solid var(--ed-line-soft);
   border-radius: var(--ed-r-sm);
+}
+.placeholder-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.placeholder-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.ph-chip {
+  border: 1px solid var(--ed-line);
+  background: var(--ed-surface);
+  color: var(--ed-brand);
+  border-radius: var(--ed-r-sm);
+  padding: 2px 7px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: border-color .12s, background .12s;
+}
+.ph-chip:hover {
+  border-color: var(--ed-brand);
+  background: var(--ed-brand-soft);
+}
+.ph-chip code {
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  font-size: 11.5px;
 }
 .integrations-row {
   display: grid;
