@@ -390,4 +390,76 @@ final class SubmissionImportTest extends TestCase
         $this->assertSame(0, $latest['data']['new_count']);
         $this->assertSame($liveSub->id, $latest['data']['latest_id']);
     }
+
+    public function testCsvExportsFlattenPayloadFieldsAndExtraColumnsWithoutJson(): void
+    {
+        $form = $this->createFormWithFields();
+        $admin = $this->createUser(User::ROLE_ADMIN, 'admin@edysma.test');
+
+        Submission::create([
+            'form_id' => $form->id,
+            'payload' => [
+                'nome' => 'Mario Rossi',
+                'email' => 'mario@esempio.it',
+                'interessi' => ['Web', 'SEO'],
+                'privacy' => ['1'],
+                'page_title' => 'CONTATTI',
+            ],
+            'source_url' => 'https://esempio.it/contatti',
+            'ip' => '87.16.51.48',
+            'is_imported' => true,
+        ]);
+
+        $app = AppFactory::create();
+        $app->addBodyParsingMiddleware();
+        $app->addRoutingMiddleware();
+        $app->get('/api/submissions/export', [SubmissionController::class, 'exportAll'])
+            ->add(new AuthMiddleware('view_all_submissions'));
+        $app->get('/api/forms/{id:[0-9]+}/submissions/export', [SubmissionController::class, 'export'])
+            ->add(new AuthMiddleware());
+
+        $token = Jwt::issue([
+            'sub' => $admin->id,
+            'email' => $admin->email,
+            'role' => $admin->normalizedRole(),
+            'tv' => 1,
+        ]);
+
+        // 1) Export globale (/api/submissions/export)
+        $resAll = $app->handle(
+            (new ServerRequestFactory())->createServerRequest('GET', '/api/submissions/export')
+                ->withHeader('Authorization', 'Bearer ' . $token)
+        );
+        $this->assertSame(200, $resAll->getStatusCode());
+        $csvAll = ltrim((string) $resAll->getBody(), "\xEF\xBB\xBF");
+        $linesAll = array_values(array_filter(explode("\n", trim($csvAll))));
+        $headersAll = str_getcsv($linesAll[0]);
+        $rowAll = array_combine($headersAll, str_getcsv($linesAll[1]));
+
+        $this->assertNotContains('payload_json', $headersAll);
+        $this->assertContains('nome', $headersAll);
+        $this->assertContains('email', $headersAll);
+        $this->assertContains('interessi', $headersAll);
+        $this->assertContains('page_title', $headersAll);
+        $this->assertSame('Mario Rossi', $rowAll['nome']);
+        $this->assertSame('Web, SEO', $rowAll['interessi']);
+        $this->assertSame('1', $rowAll['privacy']);
+        $this->assertSame('CONTATTI', $rowAll['page_title']);
+        $this->assertSame('Importato', $rowAll['origine_dati']);
+
+        // 2) Export singolo form (/api/forms/{id}/submissions/export) include anche colonne extra storiche
+        $resForm = $app->handle(
+            (new ServerRequestFactory())->createServerRequest('GET', "/api/forms/{$form->id}/submissions/export")
+                ->withHeader('Authorization', 'Bearer ' . $token)
+        );
+        $this->assertSame(200, $resForm->getStatusCode());
+        $csvForm = ltrim((string) $resForm->getBody(), "\xEF\xBB\xBF");
+        $linesForm = array_values(array_filter(explode("\n", trim($csvForm))));
+        $headersForm = str_getcsv($linesForm[0]);
+        $rowForm = array_combine($headersForm, str_getcsv($linesForm[1]));
+
+        $this->assertContains('page_title', $headersForm);
+        $this->assertSame('CONTATTI', $rowForm['page_title']);
+        $this->assertSame('Web, SEO', $rowForm['interessi']);
+    }
 }

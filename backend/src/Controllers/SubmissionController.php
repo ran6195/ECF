@@ -106,44 +106,85 @@ final class SubmissionController
     }
 
     /**
-     * GET /api/submissions/export → esporta in CSV le submission globali con gli stessi filtri di all().
+     * GET /api/submissions/export → esporta in CSV piatto (una colonna per ogni campo del payload,
+     * senza colonna payload_json) le submission globali con gli stessi filtri di all().
      */
     public function exportAll(Request $request, Response7 $response): Response7
     {
         $query = $request->getQueryParams();
-        $builder = $this->filteredGlobalQuery($query)
-            ->with('form:id,name')
-            ->orderByDesc('id');
+        $baseBuilder = $this->filteredGlobalQuery($query);
 
-        $headers = [
-            'id',
-            'form_id',
-            'form_name',
-            'origine_dati',
-            'created_at',
-            'payload_json',
-            'source_url',
-            'ip',
-            'brevo_synced_at',
-            'brevo_sync_error',
-            'notify_sent_at',
-            'notify_error',
-            'autoresponder_sent_at',
-            'autoresponder_error',
-        ];
+        // 1) Raccoglie l'unione ordinata delle chiavi payload: prima i campi definiti sui form
+        //    coinvolti (nel loro sort_order), poi eventuali chiavi extra storiche importate.
+        $formIds = (clone $baseBuilder)->distinct()->pluck('form_id')->filter()->values()->all();
+        $payloadKeys = [];
+        $seenKeys = [];
+
+        if ($formIds !== []) {
+            $formsWithFields = Form::with('fields')->whereIn('id', $formIds)->get();
+            foreach ($formsWithFields as $f) {
+                foreach ($f->fields as $field) {
+                    if (!isset($seenKeys[$field->key])) {
+                        $seenKeys[$field->key] = true;
+                        $payloadKeys[] = $field->key;
+                    }
+                }
+            }
+        }
+
+        (clone $baseBuilder)->select(['id', 'payload'])->orderBy('id')->chunk(200, function ($chunk) use (&$payloadKeys, &$seenKeys) {
+            foreach ($chunk as $s) {
+                $payload = is_array($s->payload) ? $s->payload : [];
+                foreach (array_keys($payload) as $k) {
+                    $kStr = (string) $k;
+                    if ($kStr !== '' && !isset($seenKeys[$kStr])) {
+                        $seenKeys[$kStr] = true;
+                        $payloadKeys[] = $kStr;
+                    }
+                }
+            }
+        });
+
+        $headers = array_merge(
+            ['id', 'form_id', 'form_name', 'origine_dati', 'created_at'],
+            $payloadKeys,
+            [
+                'source_url',
+                'ip',
+                'brevo_synced_at',
+                'brevo_sync_error',
+                'notify_sent_at',
+                'notify_error',
+                'autoresponder_sent_at',
+                'autoresponder_error',
+            ]
+        );
 
         $stream = fopen('php://temp', 'r+');
+        // BOM UTF-8 per apertura corretta in Excel con caratteri accentati italiani.
+        fwrite($stream, "\xEF\xBB\xBF");
         fputcsv($stream, $headers);
 
-        $builder->chunk(200, function ($chunk) use ($stream) {
+        $builder = (clone $baseBuilder)
+            ->with('form:id,name')
+            ->orderByDesc('created_at')
+            ->orderByDesc('id');
+
+        $builder->chunk(200, function ($chunk) use ($stream, $payloadKeys) {
             foreach ($chunk as $s) {
-                fputcsv($stream, [
+                $payload = is_array($s->payload) ? $s->payload : [];
+                $row = [
                     $s->id,
                     $s->form_id,
                     $s->form?->name ?? '',
                     $s->is_imported ? 'Importato' : 'Nuovo (ECF)',
                     optional($s->created_at)->toDateTimeString(),
-                    json_encode($s->payload ?? [], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                ];
+                foreach ($payloadKeys as $key) {
+                    $row[] = $this->formatCsvPayloadValue($payload[$key] ?? null);
+                }
+                array_push(
+                    $row,
                     $s->source_url ?? '',
                     $s->ip ?? '',
                     optional($s->brevo_synced_at)->toDateTimeString() ?? '',
@@ -151,8 +192,9 @@ final class SubmissionController
                     optional($s->notify_sent_at)->toDateTimeString() ?? '',
                     $s->notify_error ?? '',
                     optional($s->autoresponder_sent_at)->toDateTimeString() ?? '',
-                    $s->autoresponder_error ?? '',
-                ]);
+                    $s->autoresponder_error ?? ''
+                );
+                fputcsv($stream, $row);
             }
         });
 
@@ -224,7 +266,7 @@ final class SubmissionController
         ]);
     }
 
-    /** GET /api/forms/{id}/submissions/export?origin= → CSV. */
+    /** GET /api/forms/{id}/submissions/export?origin= → CSV piatto (campi form + eventuali colonne extra storiche). */
     public function export(Request $request, Response7 $response, array $args): Response7
     {
         $form = Form::with('fields')->find((int) $args['id']);
@@ -235,32 +277,51 @@ final class SubmissionController
         $query = $request->getQueryParams();
         $origin = trim((string) ($query['origin'] ?? ''));
 
+        $baseBuilder = $form->submissions();
+        if ($origin === 'live') {
+            $baseBuilder->where('is_imported', false);
+        } elseif ($origin === 'imported') {
+            $baseBuilder->where('is_imported', true);
+        }
+
         $fieldKeys = $form->fields->pluck('key')->all();
+        $seenKeys = array_fill_keys($fieldKeys, true);
+
+        // Aggiunge in coda eventuali chiavi extra presenti nei payload importati storicamente.
+        (clone $baseBuilder)->select(['id', 'payload'])->orderBy('id')->chunk(200, function ($chunk) use (&$fieldKeys, &$seenKeys) {
+            foreach ($chunk as $s) {
+                $payload = is_array($s->payload) ? $s->payload : [];
+                foreach (array_keys($payload) as $k) {
+                    $kStr = (string) $k;
+                    if ($kStr !== '' && !isset($seenKeys[$kStr])) {
+                        $seenKeys[$kStr] = true;
+                        $fieldKeys[] = $kStr;
+                    }
+                }
+            }
+        });
+
         $headers = array_merge(['id', 'origine_dati', 'created_at'], $fieldKeys, ['source_url', 'ip']);
 
         $stream = fopen('php://temp', 'r+');
+        fwrite($stream, "\xEF\xBB\xBF");
         fputcsv($stream, $headers);
 
-        $builder = $form->submissions()->orderBy('id');
-        if ($origin === 'live') {
-            $builder->where('is_imported', false);
-        } elseif ($origin === 'imported') {
-            $builder->where('is_imported', true);
-        }
-
-        $builder->chunk(200, function ($chunk) use ($stream, $fieldKeys) {
-            foreach ($chunk as $s) {
-                $payload = $s->payload ?? [];
-                $row = [$s->id, $s->is_imported ? 'Importato' : 'Nuovo (ECF)', optional($s->created_at)->toDateTimeString()];
-                foreach ($fieldKeys as $key) {
-                    $value = $payload[$key] ?? '';
-                    $row[] = is_array($value) ? implode(', ', $value) : (string) $value;
+        (clone $baseBuilder)
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->chunk(200, function ($chunk) use ($stream, $fieldKeys) {
+                foreach ($chunk as $s) {
+                    $payload = is_array($s->payload) ? $s->payload : [];
+                    $row = [$s->id, $s->is_imported ? 'Importato' : 'Nuovo (ECF)', optional($s->created_at)->toDateTimeString()];
+                    foreach ($fieldKeys as $key) {
+                        $row[] = $this->formatCsvPayloadValue($payload[$key] ?? null);
+                    }
+                    $row[] = $s->source_url ?? '';
+                    $row[] = $s->ip ?? '';
+                    fputcsv($stream, $row);
                 }
-                $row[] = $s->source_url ?? '';
-                $row[] = $s->ip ?? '';
-                fputcsv($stream, $row);
-            }
-        });
+            });
 
         rewind($stream);
         $csv = stream_get_contents($stream);
@@ -273,6 +334,21 @@ final class SubmissionController
             ->withHeader('Content-Type', 'text/csv; charset=utf-8')
             ->withHeader('Content-Disposition', 'attachment; filename="' . $filename . '"')
             ->withStatus(200);
+    }
+
+    private function formatCsvPayloadValue(mixed $value): string
+    {
+        if ($value === null) {
+            return '';
+        }
+        if (is_bool($value)) {
+            return $value ? '1' : '';
+        }
+        if (is_array($value)) {
+            return implode(', ', array_map('strval', $value));
+        }
+
+        return (string) $value;
     }
 
     /**
