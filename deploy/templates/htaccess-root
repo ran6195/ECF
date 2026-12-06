@@ -45,7 +45,7 @@ DirectoryIndex index.html index.php
         Header set Expires "0"
     </FilesMatch>
     <FilesMatch "embed\.js$">
-        Header set Cache-Control "public, max-age=86400"
+        Header set Cache-Control "public, max-age=300, must-revalidate"
     </FilesMatch>
 </IfModule>
 

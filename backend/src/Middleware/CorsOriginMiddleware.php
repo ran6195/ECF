@@ -35,10 +35,13 @@ final class CorsOriginMiddleware implements MiddlewareInterface
 
         $isPreflight = strtoupper($request->getMethod()) === 'OPTIONS';
 
-        // Origine non autorizzata su una richiesta reale → blocco.
+        // Origine non autorizzata su una richiesta reale → blocco (mai in cache,
+        // così aggiungendo il dominio in allowed_origins lo sblocco è immediato).
         if ($allowedOrigin === false && !$isPreflight) {
             $response = new SlimResponse();
-            return Response::error($response, 'Origine non autorizzata.', 403);
+            return Response::error($response, 'Origine non autorizzata.', 403)
+                ->withHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
+                ->withHeader('X-Accel-Expires', '0');
         }
 
         if ($isPreflight) {
@@ -86,7 +89,7 @@ final class CorsOriginMiddleware implements MiddlewareInterface
             ->withHeader('Access-Control-Allow-Origin', $allowedOrigin)
             ->withHeader('Access-Control-Allow-Methods', self::ALLOW_METHODS)
             ->withHeader('Access-Control-Allow-Headers', self::ALLOW_HEADERS)
-            ->withHeader('Access-Control-Max-Age', '86400')
+            ->withHeader('Access-Control-Max-Age', '600')
             ->withHeader('Vary', 'Origin');
     }
 

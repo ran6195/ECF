@@ -24,6 +24,11 @@ final class EmbedController
     /**
      * GET /api/embed/{uuid}/render → fragment HTML (text/html).
      * 404 se il form non esiste o non è "active".
+     *
+     * Le risposte (sia 200 sia 404) sono marcate esplicitamente no-store/no-cache
+     * (+ X-Accel-Expires: 0 per il reverse proxy nginx su Aruba) così modifiche,
+     * attivazioni o cambi stato del form sono visibili subito sui siti ospiti
+     * senza dover svuotare la cache del browser o del proxy.
      */
     public function render(Request $request, Response7 $response, array $args): Response7
     {
@@ -31,15 +36,26 @@ final class EmbedController
 
         if ($form === null || !$form->isActive()) {
             $response->getBody()->write('<!-- ECF: form non trovato o non attivo -->');
-            return $response->withHeader('Content-Type', 'text/html; charset=utf-8')->withStatus(404);
+            return $this->withNoCache($response)
+                ->withHeader('Content-Type', 'text/html; charset=utf-8')
+                ->withStatus(404);
         }
 
         $html = (new FormRenderer())->render($form);
         $response->getBody()->write($html);
 
-        return $response
+        return $this->withNoCache($response)
             ->withHeader('Content-Type', 'text/html; charset=utf-8')
             ->withStatus(200);
+    }
+
+    private function withNoCache(Response7 $response): Response7
+    {
+        return $response
+            ->withHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
+            ->withHeader('Pragma', 'no-cache')
+            ->withHeader('Expires', '0')
+            ->withHeader('X-Accel-Expires', '0');
     }
 
     /**

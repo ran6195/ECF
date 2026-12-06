@@ -99,7 +99,9 @@
     if (!uuid || container.__ecfLoaded) return;
     container.__ecfLoaded = true;
 
-    fetch(endpoint(uuid, 'render'), { method: 'GET' })
+    // cache: 'no-store' + cache-buster sulla query evitano che browser o proxy
+    // intermedi servano un 404 (es. form prima in bozza) o HTML vecchio dopo una modifica.
+    fetch(endpoint(uuid, 'render') + '?_=' + Date.now(), { method: 'GET', cache: 'no-store' })
       .then(function (res) {
         if (!res.ok) throw new Error('Form non disponibile (' + res.status + ')');
         return res.text();

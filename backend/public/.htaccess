@@ -24,6 +24,6 @@
 # Cache lunga per il loader statico (versionato via ?v= nello snippet).
 <IfModule mod_headers.c>
     <FilesMatch "embed\.js$">
-        Header set Cache-Control "public, max-age=86400"
+        Header set Cache-Control "public, max-age=300, must-revalidate"
     </FilesMatch>
 </IfModule>
