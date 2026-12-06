@@ -98,6 +98,7 @@ final class SubmissionImportTest extends TestCase
             $t->string('notify_error', 500)->nullable();
             $t->timestamp('autoresponder_sent_at')->nullable();
             $t->string('autoresponder_error', 500)->nullable();
+            $t->boolean('is_imported')->default(false);
             $t->timestamp('created_at')->nullable();
         });
 
@@ -260,6 +261,7 @@ final class SubmissionImportTest extends TestCase
         $this->assertSame('2024-03-15 11:20:00', $first->created_at->format('Y-m-d H:i:s'));
         $this->assertSame('203.0.113.5', $first->ip);
         $this->assertSame('https://vecchiosito.it/contatti', $first->source_url);
+        $this->assertTrue((bool) $first->is_imported);
         // Nessuna integrazione eseguita
         $this->assertNull($first->notify_sent_at);
         $this->assertNull($first->autoresponder_sent_at);
@@ -321,5 +323,71 @@ final class SubmissionImportTest extends TestCase
         $body = json_decode((string) $resAdmin->getBody(), true);
         $this->assertTrue($body['success']);
         $this->assertSame(1, $body['data']['imported']);
+    }
+
+    public function testOriginFilterSeparatesImportedFromLiveAndExcludesImportedFromLatest(): void
+    {
+        $form = $this->createFormWithFields();
+        $admin = $this->createUser(User::ROLE_ADMIN, 'admin@edysma.test');
+
+        // 1 invio live (is_imported = false)
+        $liveSub = Submission::create([
+            'form_id' => $form->id,
+            'payload' => ['nome' => 'Utente Live', 'email' => 'live@esempio.it'],
+            'is_imported' => false,
+        ]);
+
+        // 2 invii storici importati (is_imported = true)
+        (new SubmissionImportService())->import(
+            $form,
+            [
+                ['nome' => 'Storico 1', 'email' => 's1@esempio.it', 'created' => '2023-01-10 10:00:00'],
+                ['nome' => 'Storico 2', 'email' => 's2@esempio.it', 'created' => '2023-02-15 11:00:00'],
+            ],
+            ['nome' => 'field:nome', 'email' => 'field:email', 'created' => 'meta:created_at'],
+            true
+        );
+
+        $app = AppFactory::create();
+        $app->addBodyParsingMiddleware();
+        $app->addRoutingMiddleware();
+        $app->get('/api/forms/{id:[0-9]+}/submissions', [SubmissionController::class, 'index'])
+            ->add(new AuthMiddleware());
+        $app->get('/api/submissions', [SubmissionController::class, 'all'])
+            ->add(new AuthMiddleware('view_all_submissions'));
+        $app->get('/api/submissions/latest', [SubmissionController::class, 'latest'])
+            ->add(new AuthMiddleware('view_all_submissions'));
+
+        $token = Jwt::issue([
+            'sub' => $admin->id,
+            'email' => $admin->email,
+            'role' => $admin->normalizedRole(),
+            'tv' => 1,
+        ]);
+        $get = fn (string $url) => $app->handle(
+            (new ServerRequestFactory())->createServerRequest('GET', $url)
+                ->withHeader('Authorization', 'Bearer ' . $token)
+        );
+
+        // Vista per-form: origin=live → 1; origin=imported → 2; counts riporta 3 / 1 / 2
+        $resLive = json_decode((string) $get("/api/forms/{$form->id}/submissions?origin=live")->getBody(), true);
+        $this->assertCount(1, $resLive['data']['items']);
+        $this->assertFalse($resLive['data']['items'][0]['is_imported']);
+        $this->assertSame(['all' => 3, 'live' => 1, 'imported' => 2], $resLive['data']['counts']);
+
+        $resImported = json_decode((string) $get("/api/forms/{$form->id}/submissions?origin=imported")->getBody(), true);
+        $this->assertCount(2, $resImported['data']['items']);
+        $this->assertTrue($resImported['data']['items'][0]['is_imported']);
+
+        // Vista globale: origin=live → 1; origin=imported → 2
+        $allLive = json_decode((string) $get('/api/submissions?origin=live')->getBody(), true);
+        $this->assertCount(1, $allLive['data']['items']);
+        $allImp = json_decode((string) $get('/api/submissions?origin=imported')->getBody(), true);
+        $this->assertCount(2, $allImp['data']['items']);
+
+        // Polling live (/api/submissions/latest): vede solo il record live, ignora gli importati con ID maggiore
+        $latest = json_decode((string) $get('/api/submissions/latest?since_id=' . $liveSub->id)->getBody(), true);
+        $this->assertSame(0, $latest['data']['new_count']);
+        $this->assertSame($liveSub->id, $latest['data']['latest_id']);
     }
 }

@@ -113,3 +113,5 @@ applicare **una volta** via phpMyAdmin, in ordine:
   (immutabile, visibile solo ai `super_admin`, conservazione 24 mesi).
 - `2026-12-06-add-spam-alert-config.sql` — aggiunge su `forms` le colonne `spam_alert_*`
   per la configurazione per-form degli avvisi anti-spam (default: attivo, 5 tentativi in 60 minuti, cooldown 60 minuti).
+- `2026-12-06-add-submissions-is-imported.sql` — aggiunge `submissions.is_imported`
+  per filtrare i dati storici importati da CSV/JSON rispetto ai nuovi invii ECF.

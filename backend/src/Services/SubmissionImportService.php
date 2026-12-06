@@ -183,6 +183,7 @@ final class SubmissionImportService
                 'source_url' => $sourceUrl,
                 'ip' => $ip,
                 'user_agent' => $userAgent,
+                'is_imported' => 1,
                 'created_at' => $effectiveCreatedAt,
             ];
         }

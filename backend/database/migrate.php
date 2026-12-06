@@ -235,8 +235,10 @@ if (!$schema->hasTable('submissions')) {
         $t->string('notify_error', 500)->nullable();
         $t->timestamp('autoresponder_sent_at')->nullable();
         $t->string('autoresponder_error', 500)->nullable();
+        $t->boolean('is_imported')->default(false);
         $t->timestamp('created_at')->useCurrent();
 
+        $t->index(['form_id', 'is_imported'], 'submissions_form_imported_index');
         $t->foreign('form_id')->references('id')->on('forms')->onDelete('cascade');
     });
     echo "Creata tabella: submissions\n";
@@ -260,6 +262,15 @@ if ($schema->hasTable('submissions') && !$schema->hasColumn('submissions', 'noti
         $t->string('autoresponder_error', 500)->nullable()->after('autoresponder_sent_at');
     });
     echo "Aggiunte colonne: submissions.notify_*, autoresponder_*\n";
+}
+
+// --- submissions.is_imported (per installazioni preesistenti) ---
+if ($schema->hasTable('submissions') && !$schema->hasColumn('submissions', 'is_imported')) {
+    $schema->table('submissions', function (Blueprint $t) {
+        $t->boolean('is_imported')->default(false)->after('autoresponder_error');
+        $t->index(['form_id', 'is_imported'], 'submissions_form_imported_index');
+    });
+    echo "Aggiunta colonna: submissions.is_imported\n";
 }
 
 // --- brevo_attributes ---

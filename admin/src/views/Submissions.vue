@@ -17,6 +17,8 @@ const items = ref([])
 const fields = ref([])
 const formName = ref('')
 const pagination = ref({ page: 1, per_page: 20, total: 0, last_page: 1 })
+const counts = ref({ all: 0, live: 0, imported: 0 })
+const originFilter = ref('') // '' | 'live' | 'imported'
 const loading = ref(true)
 const detail = ref(null)
 const importModalOpen = ref(false)
@@ -27,11 +29,14 @@ const autoresponderEnabled = ref(false)
 async function load(page = 1, { silent = false } = {}) {
   if (!silent) loading.value = true
   try {
-    const res = await api.get(`/api/forms/${formId}/submissions?page=${page}&per_page=20`)
+    const qs = new URLSearchParams({ page: String(page), per_page: '20' })
+    if (originFilter.value) qs.set('origin', originFilter.value)
+    const res = await api.get(`/api/forms/${formId}/submissions?${qs.toString()}`)
     items.value = res.data.items
     fields.value = res.data.fields
     formName.value = res.data.form_name || ''
     pagination.value = res.data.pagination
+    if (res.data.counts) counts.value = res.data.counts
     brevoEnabled.value = !!res.data.brevo_enabled
     notifyEnabled.value = !!res.data.notify_enabled
     autoresponderEnabled.value = !!res.data.autoresponder_enabled
@@ -42,6 +47,12 @@ async function load(page = 1, { silent = false } = {}) {
   }
 }
 
+function setOriginFilter(val) {
+  if (originFilter.value === val) return
+  originFilter.value = val
+  load(1)
+}
+
 function cell(payload, key) {
   const v = payload?.[key]
   if (Array.isArray(v)) return v.join(', ')
@@ -50,7 +61,8 @@ function cell(payload, key) {
 
 async function exportCsv() {
   try {
-    const res = await api.get(`/api/forms/${formId}/submissions/export`, { raw: true })
+    const qs = originFilter.value ? `?origin=${encodeURIComponent(originFilter.value)}` : ''
+    const res = await api.get(`/api/forms/${formId}/submissions/export${qs}`, { raw: true })
     const blob = await res.blob()
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
@@ -111,13 +123,30 @@ onMounted(() => load(1))
       </div>
     </div>
 
+    <!-- Filtro rapido: tutte / solo nuove (ECF) / solo importate (storico) -->
+    <div v-if="!loading && (counts.imported > 0 || originFilter)" class="origin-bar">
+      <div class="ed-tabs" role="tablist" aria-label="Filtro origine dati">
+        <button type="button" role="tab" :aria-selected="originFilter === ''" @click="setOriginFilter('')">
+          Tutte <span class="tab-count">{{ counts.all }}</span>
+        </button>
+        <button type="button" role="tab" :aria-selected="originFilter === 'live'" @click="setOriginFilter('live')">
+          Nuove (ECF) <span class="tab-count">{{ counts.live }}</span>
+        </button>
+        <button type="button" role="tab" :aria-selected="originFilter === 'imported'" @click="setOriginFilter('imported')">
+          Importate (storico) <span class="tab-count">{{ counts.imported }}</span>
+        </button>
+      </div>
+    </div>
+
     <div v-if="loading" class="card muted">Caricamento...</div>
 
     <div v-else class="card" style="padding:0;overflow:hidden">
       <div v-if="!items.length" style="padding:32px 20px;text-align:center" class="muted">
-        <div>Nessuna submission ancora registrata per questo form.</div>
+        <div>
+          {{ originFilter === 'live' ? 'Nessuna nuova submission ricevuta da ECF per questo form.' : (originFilter === 'imported' ? 'Nessuna submission storica importata per questo form.' : 'Nessuna submission ancora registrata per questo form.') }}
+        </div>
         <button
-          v-if="can('publish_forms')"
+          v-if="!originFilter && can('publish_forms')"
           class="btn small secondary"
           type="button"
           style="margin-top:12px"
@@ -142,7 +171,10 @@ onMounted(() => load(1))
           </thead>
           <tbody>
             <tr v-for="s in items" :key="s.id" :class="{ 'is-new': live.recentIds.has(s.id) }">
-              <td><code>{{ s.id }}</code></td>
+              <td style="white-space:nowrap">
+                <code>{{ s.id }}</code>
+                <span v-if="s.is_imported" class="badge disabled" style="margin-left:6px" title="Record storico importato da CSV/JSON">Importato</span>
+              </td>
               <td v-for="f in fields" :key="f.key">{{ cell(s.payload, f.key) }}</td>
               <td v-if="brevoEnabled">
                 <span v-if="s.brevo_synced_at" class="badge active" title="Sincronizzato">Sincronizzato</span>
@@ -186,7 +218,11 @@ onMounted(() => load(1))
     <div v-if="detail" class="modal-backdrop" @click.self="detail = null">
       <div class="modal card">
         <div class="flex between" style="margin-bottom:12px">
-          <h3 style="margin:0">Submission #{{ detail.id }}</h3>
+          <div class="flex" style="gap:8px">
+            <h3 style="margin:0">Submission #{{ detail.id }}</h3>
+            <span v-if="detail.is_imported" class="badge disabled">Importato (storico)</span>
+            <span v-else class="badge active">Nuovo (ECF)</span>
+          </div>
           <button class="btn small ghost" type="button" @click="detail = null">✕</button>
         </div>
         <table>
@@ -228,6 +264,7 @@ onMounted(() => load(1))
 
 <style scoped>
 .table-wrap { overflow-x: auto; }
+.origin-bar { margin-bottom: 12px; display: flex; align-items: center; }
 .pager {
   display: flex;
   align-items: center;

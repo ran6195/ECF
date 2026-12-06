@@ -155,8 +155,10 @@ CREATE TABLE IF NOT EXISTS `submissions` (
   `notify_error` VARCHAR(500) NULL,
   `autoresponder_sent_at` TIMESTAMP NULL DEFAULT NULL,
   `autoresponder_error` VARCHAR(500) NULL,
+  `is_imported` TINYINT(1) NOT NULL DEFAULT 0,
   `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
+  KEY `submissions_form_imported_index` (`form_id`,`is_imported`),
   CONSTRAINT `submissions_form_id_foreign` FOREIGN KEY (`form_id`) REFERENCES `forms` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

@@ -25,7 +25,8 @@ final class SubmissionController
             ? (int) $query['since_id']
             : 0;
 
-        $latestId = (int) (Submission::max('id') ?? 0);
+        // Considera solo i nuovi invii live (esclude gli import storici per non far scattare notifiche).
+        $latestId = (int) (Submission::where('is_imported', false)->max('id') ?? 0);
 
         if ($sinceId <= 0 || $latestId <= $sinceId) {
             return Response::success($response, [
@@ -35,7 +36,7 @@ final class SubmissionController
             ]);
         }
 
-        $newQuery = Submission::where('id', '>', $sinceId);
+        $newQuery = Submission::where('is_imported', false)->where('id', '>', $sinceId);
         $newCount = (clone $newQuery)->count();
 
         $items = $newQuery
@@ -118,6 +119,7 @@ final class SubmissionController
             'id',
             'form_id',
             'form_name',
+            'origine_dati',
             'created_at',
             'payload_json',
             'source_url',
@@ -139,6 +141,7 @@ final class SubmissionController
                     $s->id,
                     $s->form_id,
                     $s->form?->name ?? '',
+                    $s->is_imported ? 'Importato' : 'Nuovo (ECF)',
                     optional($s->created_at)->toDateTimeString(),
                     json_encode($s->payload ?? [], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
                     $s->source_url ?? '',
@@ -166,7 +169,7 @@ final class SubmissionController
             ->withStatus(200);
     }
 
-    /** GET /api/forms/{id}/submissions?page=&per_page= → lista paginata. */
+    /** GET /api/forms/{id}/submissions?page=&per_page=&origin= → lista paginata. */
     public function index(Request $request, Response7 $response, array $args): Response7
     {
         $form = Form::find((int) $args['id']);
@@ -177,9 +180,22 @@ final class SubmissionController
         $query = $request->getQueryParams();
         $page = max(1, (int) ($query['page'] ?? 1));
         $perPage = min(100, max(1, (int) ($query['per_page'] ?? 20)));
+        $origin = trim((string) ($query['origin'] ?? ''));
 
-        $total = $form->submissions()->count();
-        $items = $form->submissions()
+        $allCount = $form->submissions()->count();
+        $importedCount = $form->submissions()->where('is_imported', true)->count();
+        $liveCount = max(0, $allCount - $importedCount);
+
+        $builder = $form->submissions();
+        if ($origin === 'live') {
+            $builder->where('is_imported', false);
+        } elseif ($origin === 'imported') {
+            $builder->where('is_imported', true);
+        }
+
+        $total = (clone $builder)->count();
+        $items = $builder
+            ->orderByDesc('created_at')
             ->orderByDesc('id')
             ->forPage($page, $perPage)
             ->get()
@@ -193,6 +209,11 @@ final class SubmissionController
                 'total' => $total,
                 'last_page' => (int) ceil($total / $perPage) ?: 1,
             ],
+            'counts' => [
+                'all' => $allCount,
+                'live' => $liveCount,
+                'imported' => $importedCount,
+            ],
             // Le chiavi dei campi: utile all'admin per costruire le colonne e la mappatura import.
             'form_name' => $form->name,
             'fields' => $form->fields->map(fn ($f) => ['key' => $f->key, 'label' => $f->label, 'type' => $f->type])->values(),
@@ -203,7 +224,7 @@ final class SubmissionController
         ]);
     }
 
-    /** GET /api/forms/{id}/submissions/export → CSV. */
+    /** GET /api/forms/{id}/submissions/export?origin= → CSV. */
     public function export(Request $request, Response7 $response, array $args): Response7
     {
         $form = Form::with('fields')->find((int) $args['id']);
@@ -211,16 +232,26 @@ final class SubmissionController
             return Response::error($response, 'Form non trovato.', 404);
         }
 
+        $query = $request->getQueryParams();
+        $origin = trim((string) ($query['origin'] ?? ''));
+
         $fieldKeys = $form->fields->pluck('key')->all();
-        $headers = array_merge(['id', 'created_at'], $fieldKeys, ['source_url', 'ip']);
+        $headers = array_merge(['id', 'origine_dati', 'created_at'], $fieldKeys, ['source_url', 'ip']);
 
         $stream = fopen('php://temp', 'r+');
         fputcsv($stream, $headers);
 
-        $form->submissions()->orderBy('id')->chunk(200, function ($chunk) use ($stream, $fieldKeys) {
+        $builder = $form->submissions()->orderBy('id');
+        if ($origin === 'live') {
+            $builder->where('is_imported', false);
+        } elseif ($origin === 'imported') {
+            $builder->where('is_imported', true);
+        }
+
+        $builder->chunk(200, function ($chunk) use ($stream, $fieldKeys) {
             foreach ($chunk as $s) {
                 $payload = $s->payload ?? [];
-                $row = [$s->id, optional($s->created_at)->toDateTimeString()];
+                $row = [$s->id, $s->is_imported ? 'Importato' : 'Nuovo (ECF)', optional($s->created_at)->toDateTimeString()];
                 foreach ($fieldKeys as $key) {
                     $value = $payload[$key] ?? '';
                     $row[] = is_array($value) ? implode(', ', $value) : (string) $value;
@@ -309,6 +340,13 @@ final class SubmissionController
             $builder->where('created_at', '<=', $dateTo . ' 23:59:59');
         }
 
+        $origin = trim((string) ($query['origin'] ?? ''));
+        if ($origin === 'live') {
+            $builder->where('is_imported', false);
+        } elseif ($origin === 'imported') {
+            $builder->where('is_imported', true);
+        }
+
         $status = trim((string) ($query['integration_status'] ?? ''));
         if ($status === 'errors') {
             $builder->where(function (Builder $q) {
@@ -351,6 +389,7 @@ final class SubmissionController
             'notify_error' => $s->notify_error,
             'autoresponder_sent_at' => optional($s->autoresponder_sent_at)->toDateTimeString(),
             'autoresponder_error' => $s->autoresponder_error,
+            'is_imported' => (bool) $s->is_imported,
             'created_at' => optional($s->created_at)->toDateTimeString(),
         ];
     }

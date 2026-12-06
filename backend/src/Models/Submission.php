@@ -20,6 +20,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property string|null $notify_error
  * @property \Illuminate\Support\Carbon|null $autoresponder_sent_at
  * @property string|null $autoresponder_error
+ * @property bool $is_imported
  */
 class Submission extends Model
 {
@@ -34,6 +35,7 @@ class Submission extends Model
         'source_url',
         'ip',
         'user_agent',
+        'is_imported',
     ];
 
     protected $casts = [
@@ -41,6 +43,7 @@ class Submission extends Model
         'brevo_synced_at' => 'datetime',
         'notify_sent_at' => 'datetime',
         'autoresponder_sent_at' => 'datetime',
+        'is_imported' => 'boolean',
     ];
 
     public function form(): BelongsTo

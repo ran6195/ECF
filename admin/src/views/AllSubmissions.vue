@@ -16,6 +16,7 @@ const detail = ref(null)
 const filters = reactive({
   q: '',
   form_id: '',
+  origin: '',
   integration_status: '',
   date_from: '',
   date_to: '',
@@ -25,6 +26,7 @@ const filters = reactive({
 const hasActiveFilters = computed(() => !!(
   filters.q.trim() ||
   filters.form_id ||
+  filters.origin ||
   filters.integration_status ||
   filters.date_from ||
   filters.date_to
@@ -38,6 +40,7 @@ function buildQueryParams(page = 1, includePaging = true) {
   }
   if (filters.q.trim()) params.set('q', filters.q.trim())
   if (filters.form_id) params.set('form_id', String(filters.form_id))
+  if (filters.origin) params.set('origin', filters.origin)
   if (filters.integration_status) params.set('integration_status', filters.integration_status)
   if (filters.date_from) params.set('date_from', filters.date_from)
   if (filters.date_to) params.set('date_to', filters.date_to)
@@ -67,6 +70,7 @@ async function load(page = 1, { silent = false } = {}) {
 function resetFilters() {
   filters.q = ''
   filters.form_id = ''
+  filters.origin = ''
   filters.integration_status = ''
   filters.date_from = ''
   filters.date_to = ''
@@ -124,7 +128,7 @@ watch(() => filters.q, () => {
 })
 
 watch(
-  () => [filters.form_id, filters.integration_status, filters.date_from, filters.date_to, filters.per_page],
+  () => [filters.form_id, filters.origin, filters.integration_status, filters.date_from, filters.date_to, filters.per_page],
   () => load(1)
 )
 
@@ -197,6 +201,15 @@ onMounted(() => {
         </div>
 
         <div class="filter-field">
+          <label class="field-label" for="sub-origin">Origine dati</label>
+          <select id="sub-origin" v-model="filters.origin">
+            <option value="">Tutte</option>
+            <option value="live">Solo nuove (ECF)</option>
+            <option value="imported">Solo importate (storico)</option>
+          </select>
+        </div>
+
+        <div class="filter-field">
           <label class="field-label" for="sub-int">Esito integrazioni</label>
           <select id="sub-int" v-model="filters.integration_status">
             <option value="">Tutti</option>
@@ -263,7 +276,10 @@ onMounted(() => {
           </thead>
           <tbody>
             <tr v-for="s in items" :key="s.id" :class="{ 'is-new': live.recentIds.has(s.id) }">
-              <td><code>{{ s.id }}</code></td>
+              <td style="white-space:nowrap">
+                <code>{{ s.id }}</code>
+                <span v-if="s.is_imported" class="badge disabled" style="margin-left:6px" title="Record storico importato da CSV/JSON">Importato</span>
+              </td>
               <td style="white-space:nowrap">
                 <router-link
                   v-if="s.form"
@@ -344,7 +360,11 @@ onMounted(() => {
       <div class="modal card">
         <div class="flex between" style="margin-bottom:12px">
           <div>
-            <h3 style="margin:0">Submission #{{ detail.id }}</h3>
+            <div class="flex" style="gap:8px">
+              <h3 style="margin:0">Submission #{{ detail.id }}</h3>
+              <span v-if="detail.is_imported" class="badge disabled">Importato (storico)</span>
+              <span v-else class="badge active">Nuovo (ECF)</span>
+            </div>
             <div v-if="detail.form" class="muted small" style="margin-top:2px">
               Form:
               <router-link :to="{ name: 'form-edit', params: { id: detail.form.id } }">{{ detail.form.name }}</router-link>
@@ -388,7 +408,7 @@ onMounted(() => {
 }
 .filters-grid {
   display: grid;
-  grid-template-columns: minmax(220px, 1.8fr) minmax(150px, 1fr) minmax(145px, 0.9fr) 140px 140px 84px;
+  grid-template-columns: minmax(190px, 1.5fr) minmax(140px, 1fr) minmax(145px, 0.9fr) minmax(135px, 0.85fr) 132px 132px 76px;
   gap: 10px;
   align-items: end;
 }
