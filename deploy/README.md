@@ -111,3 +111,5 @@ applicare **una volta** via phpMyAdmin, in ordine:
   (promuovendo gli account esistenti a `super_admin`) e crea `password_tokens`.
 - `2026-12-05-add-audit-logs.sql` — crea la tabella `audit_logs` per il Registro attività
   (immutabile, visibile solo ai `super_admin`, conservazione 24 mesi).
+- `2026-12-06-add-spam-alert-config.sql` — aggiunge su `forms` le colonne `spam_alert_*`
+  per la configurazione per-form degli avvisi anti-spam (default: attivo, 5 tentativi in 60 minuti, cooldown 60 minuti).

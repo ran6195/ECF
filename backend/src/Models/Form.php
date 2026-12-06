@@ -31,6 +31,11 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property string|null $autoresponder_email_field
  * @property string|null $autoresponder_subject
  * @property string|null $autoresponder_body
+ * @property bool $spam_alert_enabled
+ * @property int $spam_alert_threshold
+ * @property int $spam_alert_window_minutes
+ * @property int $spam_alert_cooldown_minutes
+ * @property array|null $spam_alert_recipients
  * @property string $status
  */
 class Form extends Model
@@ -62,6 +67,11 @@ class Form extends Model
         'autoresponder_email_field',
         'autoresponder_subject',
         'autoresponder_body',
+        'spam_alert_enabled',
+        'spam_alert_threshold',
+        'spam_alert_window_minutes',
+        'spam_alert_cooldown_minutes',
+        'spam_alert_recipients',
         'status',
     ];
 
@@ -74,7 +84,18 @@ class Form extends Model
         'notify_enabled' => 'boolean',
         'notify_recipients' => 'array',
         'autoresponder_enabled' => 'boolean',
+        'spam_alert_enabled' => 'boolean',
+        'spam_alert_threshold' => 'integer',
+        'spam_alert_window_minutes' => 'integer',
+        'spam_alert_cooldown_minutes' => 'integer',
+        'spam_alert_recipients' => 'array',
     ];
+
+    /** Valori di default per la configurazione avvisi anti-spam per-form. */
+    public const SPAM_ALERT_DEFAULT_ENABLED = true;
+    public const SPAM_ALERT_DEFAULT_THRESHOLD = 5;
+    public const SPAM_ALERT_DEFAULT_WINDOW_MINUTES = 60;
+    public const SPAM_ALERT_DEFAULT_COOLDOWN_MINUTES = 60;
 
     /**
      * Valori di default del tema (usati quando il form non li sovrascrive).

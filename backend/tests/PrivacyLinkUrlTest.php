@@ -69,6 +69,11 @@ final class PrivacyLinkUrlTest extends TestCase
             $t->string('autoresponder_email_field', 100)->nullable();
             $t->string('autoresponder_subject', 190)->nullable();
             $t->text('autoresponder_body')->nullable();
+            $t->boolean('spam_alert_enabled')->default(true);
+            $t->unsignedSmallInteger('spam_alert_threshold')->default(5);
+            $t->unsignedSmallInteger('spam_alert_window_minutes')->default(60);
+            $t->unsignedSmallInteger('spam_alert_cooldown_minutes')->default(60);
+            $t->text('spam_alert_recipients')->nullable();
             $t->string('status', 20)->default('draft');
             $t->timestamps();
         });

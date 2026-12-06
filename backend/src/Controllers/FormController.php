@@ -110,6 +110,11 @@ final class FormController
             'autoresponder_email_field' => $this->normalizeEmailFieldKey($body['autoresponder_email_field'] ?? null, (array) ($body['fields'] ?? [])),
             'autoresponder_subject' => $this->nullableStr($body['autoresponder_subject'] ?? null),
             'autoresponder_body' => $this->nullableStr($body['autoresponder_body'] ?? null),
+            'spam_alert_enabled' => array_key_exists('spam_alert_enabled', $body) ? !empty($body['spam_alert_enabled']) : Form::SPAM_ALERT_DEFAULT_ENABLED,
+            'spam_alert_threshold' => $this->boundedInt($body['spam_alert_threshold'] ?? null, 1, 1000, Form::SPAM_ALERT_DEFAULT_THRESHOLD),
+            'spam_alert_window_minutes' => $this->boundedInt($body['spam_alert_window_minutes'] ?? null, 1, 1440, Form::SPAM_ALERT_DEFAULT_WINDOW_MINUTES),
+            'spam_alert_cooldown_minutes' => $this->boundedInt($body['spam_alert_cooldown_minutes'] ?? null, 1, 1440, Form::SPAM_ALERT_DEFAULT_COOLDOWN_MINUTES),
+            'spam_alert_recipients' => $this->normalizeEmailList($body['spam_alert_recipients'] ?? null),
             'status' => $body['status'] ?? 'draft',
         ]);
         $form->save();
@@ -192,6 +197,11 @@ final class FormController
             'autoresponder_email_field' => $this->normalizeEmailFieldKey($body['autoresponder_email_field'] ?? null, (array) ($body['fields'] ?? [])),
             'autoresponder_subject' => $this->nullableStr($body['autoresponder_subject'] ?? null),
             'autoresponder_body' => $this->nullableStr($body['autoresponder_body'] ?? null),
+            'spam_alert_enabled' => array_key_exists('spam_alert_enabled', $body) ? !empty($body['spam_alert_enabled']) : (bool) ($form->spam_alert_enabled ?? Form::SPAM_ALERT_DEFAULT_ENABLED),
+            'spam_alert_threshold' => $this->boundedInt($body['spam_alert_threshold'] ?? $form->spam_alert_threshold, 1, 1000, Form::SPAM_ALERT_DEFAULT_THRESHOLD),
+            'spam_alert_window_minutes' => $this->boundedInt($body['spam_alert_window_minutes'] ?? $form->spam_alert_window_minutes, 1, 1440, Form::SPAM_ALERT_DEFAULT_WINDOW_MINUTES),
+            'spam_alert_cooldown_minutes' => $this->boundedInt($body['spam_alert_cooldown_minutes'] ?? $form->spam_alert_cooldown_minutes, 1, 1440, Form::SPAM_ALERT_DEFAULT_COOLDOWN_MINUTES),
+            'spam_alert_recipients' => array_key_exists('spam_alert_recipients', $body) ? $this->normalizeEmailList($body['spam_alert_recipients']) : $form->spam_alert_recipients,
             'status' => $body['status'] ?? $form->status,
         ]);
         $form->save();
@@ -390,6 +400,11 @@ final class FormController
             'autoresponder_email_field' => $form->autoresponder_email_field,
             'autoresponder_subject' => $form->autoresponder_subject,
             'autoresponder_body' => $form->autoresponder_body,
+            'spam_alert_enabled' => $form->spam_alert_enabled === null ? Form::SPAM_ALERT_DEFAULT_ENABLED : (bool) $form->spam_alert_enabled,
+            'spam_alert_threshold' => (int) ($form->spam_alert_threshold ?: Form::SPAM_ALERT_DEFAULT_THRESHOLD),
+            'spam_alert_window_minutes' => (int) ($form->spam_alert_window_minutes ?: Form::SPAM_ALERT_DEFAULT_WINDOW_MINUTES),
+            'spam_alert_cooldown_minutes' => (int) ($form->spam_alert_cooldown_minutes ?: Form::SPAM_ALERT_DEFAULT_COOLDOWN_MINUTES),
+            'spam_alert_recipients' => $form->spam_alert_recipients,
             'status' => $form->status,
             'fields' => $form->fields->map(fn (FormField $f) => [
                 'id' => $f->id,
@@ -489,6 +504,34 @@ final class FormController
             if (trim((string) ($body['autoresponder_body'] ?? '')) === '') {
                 $errors['autoresponder_body'][] = 'Il testo dell\'email di conferma è obbligatorio.';
             }
+        }
+
+        // Avvisi anti-spam (honeypot): soglia, finestra, cooldown e destinatari opzionali.
+        if (array_key_exists('spam_alert_threshold', $body) && $body['spam_alert_threshold'] !== null && $body['spam_alert_threshold'] !== '') {
+            if (!is_numeric($body['spam_alert_threshold']) || (int) $body['spam_alert_threshold'] < 1 || (int) $body['spam_alert_threshold'] > 1000) {
+                $errors['spam_alert_threshold'][] = 'La soglia deve essere un numero intero tra 1 e 1000.';
+            }
+        }
+        if (array_key_exists('spam_alert_window_minutes', $body) && $body['spam_alert_window_minutes'] !== null && $body['spam_alert_window_minutes'] !== '') {
+            if (!is_numeric($body['spam_alert_window_minutes']) || (int) $body['spam_alert_window_minutes'] < 1 || (int) $body['spam_alert_window_minutes'] > 1440) {
+                $errors['spam_alert_window_minutes'][] = 'La finestra temporale deve essere tra 1 e 1440 minuti (24 ore).';
+            }
+        }
+        if (array_key_exists('spam_alert_cooldown_minutes', $body) && $body['spam_alert_cooldown_minutes'] !== null && $body['spam_alert_cooldown_minutes'] !== '') {
+            if (!is_numeric($body['spam_alert_cooldown_minutes']) || (int) $body['spam_alert_cooldown_minutes'] < 1 || (int) $body['spam_alert_cooldown_minutes'] > 1440) {
+                $errors['spam_alert_cooldown_minutes'][] = 'Il cooldown deve essere tra 1 e 1440 minuti (24 ore).';
+            }
+        }
+        $rawSpamRecipients = is_array($body['spam_alert_recipients'] ?? null) ? $body['spam_alert_recipients'] : [];
+        $invalidSpamRecipients = [];
+        foreach ($rawSpamRecipients as $r) {
+            $addr = trim((string) $r);
+            if ($addr !== '' && filter_var($addr, FILTER_VALIDATE_EMAIL) === false) {
+                $invalidSpamRecipients[] = $addr;
+            }
+        }
+        if ($invalidSpamRecipients !== []) {
+            $errors['spam_alert_recipients'][] = 'Indirizzi email non validi: ' . implode(', ', $invalidSpamRecipients);
         }
 
         $keys = [];
@@ -672,6 +715,15 @@ final class FormController
         }
 
         return is_numeric($value) ? (int) $value : null;
+    }
+
+    private function boundedInt(mixed $value, int $min, int $max, int $default): int
+    {
+        if ($value === null || $value === '' || !is_numeric($value)) {
+            return $default;
+        }
+
+        return max($min, min($max, (int) $value));
     }
 
     private function normalizeOptions(mixed $value): ?array

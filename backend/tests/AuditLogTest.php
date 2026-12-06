@@ -6,6 +6,7 @@ namespace Ecf\Tests;
 
 use Ecf\Controllers\AuditController;
 use Ecf\Controllers\AuthController;
+use Ecf\Controllers\EmbedController;
 use Ecf\Middleware\AuditMiddleware;
 use Ecf\Middleware\AuthMiddleware;
 use Ecf\Models\ApiKey;
@@ -16,6 +17,7 @@ use Ecf\Models\User;
 use Ecf\Services\AuditCatalog;
 use Ecf\Services\AuditCleaner;
 use Ecf\Services\Auditor;
+use Ecf\Services\SpamAlertService;
 use Ecf\Support\Jwt;
 use Ecf\Support\Response;
 use Illuminate\Database\Capsule\Manager as Capsule;
@@ -87,6 +89,11 @@ final class AuditLogTest extends TestCase
             $t->text('style')->nullable();
             $t->text('custom_css')->nullable();
             $t->text('allowed_origins')->nullable();
+            $t->boolean('spam_alert_enabled')->default(true);
+            $t->unsignedSmallInteger('spam_alert_threshold')->default(5);
+            $t->unsignedSmallInteger('spam_alert_window_minutes')->default(60);
+            $t->unsignedSmallInteger('spam_alert_cooldown_minutes')->default(60);
+            $t->text('spam_alert_recipients')->nullable();
             $t->timestamps();
         });
 
@@ -98,6 +105,7 @@ final class AuditLogTest extends TestCase
             $t->string('label', 190);
             $t->boolean('required')->default(false);
             $t->integer('position')->default(0);
+            $t->integer('sort_order')->default(0);
             $t->timestamps();
         });
 
@@ -746,5 +754,194 @@ final class AuditLogTest extends TestCase
         $this->assertSame('API: Agente MCP', $entry->user_name);
         $this->assertSame('api_key', $entry->user_role);
         $this->assertSame($apiKey->id, $entry->properties['api_key_id'] ?? null);
+    }
+
+    // 14. Honeypot valorizzato su /api/embed/{uuid}/submit → silent drop 200 al bot + 1 sola voce `security` (`denied`)
+    public function testHoneypotSubmitReturnsSilent200AndRecordsSingleSecurityDeniedAuditEntry(): void
+    {
+        $form = Auditor::instance()->withoutAuditing(function (): Form {
+            $f = new Form([
+                'uuid' => '77777777-7777-4777-8777-777777777777',
+                'name' => 'Contatti Pubblici',
+                'status' => 'active',
+                'success_message' => 'Grazie per il messaggio!',
+            ]);
+            $f->save();
+            return $f;
+        });
+
+        $app = $this->makeSlimApp(function (\Slim\App $app) {
+            $app->post('/api/embed/{uuid}/submit', [EmbedController::class, 'submit']);
+        });
+
+        $res = $app->handle($this->makeRequest(
+            'POST',
+            "/api/embed/{$form->uuid}/submit",
+            [
+                'nome' => 'SpamBot',
+                'email' => 'bot@spam.test',
+                '_ecf_hp' => 'http://buy-now.spam',
+                'source_url' => 'https://cliente.it/contatti',
+            ],
+            null,
+            ['REMOTE_ADDR' => '198.51.100.77']
+        ));
+
+        // Silent drop: il bot vede HTTP 200 + messaggio di successo.
+        $this->assertSame(200, $res->getStatusCode());
+        $body = json_decode((string) $res->getBody(), true);
+        $this->assertTrue($body['success']);
+        $this->assertSame('Grazie per il messaggio!', $body['message']);
+
+        // Nel registro deve comparire UNA sola voce `security` / `submission.spam_honeypot` (`denied`),
+        // NON una seconda voce HTTP generica con esito `ok`.
+        $logs = AuditLog::all();
+        $this->assertCount(1, $logs);
+
+        $entry = $logs[0];
+        $this->assertSame('security', $entry->category);
+        $this->assertSame(SpamAlertService::SPAM_ACTION, $entry->action);
+        $this->assertSame('denied', $entry->outcome);
+        $this->assertSame('api', $entry->channel);
+        $this->assertSame($form->id, $entry->form_id);
+        $this->assertSame('198.51.100.77', $entry->ip);
+        $this->assertSame('honeypot', $entry->properties['reason'] ?? null);
+        $this->assertSame('http://buy-now.spam', $entry->properties['honeypot_value'] ?? null);
+        $this->assertSame('https://cliente.it/contatti', $entry->properties['source_url'] ?? null);
+    }
+
+    // 15. SpamAlertService: soglia oraria → invia alert email ai soli Super Admin attivi con cooldown persistente
+    public function testSpamAlertNotifiesOnlyActiveSuperAdminsOncePerCooldownWindow(): void
+    {
+        $_ENV['APP_URL'] = 'https://ecf.edysma.com';
+        $_SERVER['APP_URL'] = 'https://ecf.edysma.com';
+
+        $this->createUser(User::ROLE_SUPER_ADMIN, 'boss1@edysma.test');
+        $this->createUser(User::ROLE_SUPER_ADMIN, 'boss2@edysma.test');
+        $inactiveSuper = $this->createUser(User::ROLE_SUPER_ADMIN, 'inactive-boss@edysma.test');
+        Auditor::instance()->withoutAuditing(function () use ($inactiveSuper): void {
+            $inactiveSuper->is_active = false;
+            $inactiveSuper->save();
+        });
+        $this->createUser(User::ROLE_ADMIN, 'admin@edysma.test');
+
+        $form = Auditor::instance()->withoutAuditing(function (): Form {
+            $f = new Form([
+                'uuid' => '88888888-8888-4888-8888-888888888888',
+                'name' => 'Richiesta Preventivo',
+                'status' => 'active',
+            ]);
+            $f->save();
+            return $f;
+        });
+
+        $sent = [];
+        $service = new SpamAlertService(
+            sender: function (array $recipients, string $subject, string $html, string $text) use (&$sent): void {
+                $sent[] = compact('recipients', 'subject', 'html', 'text');
+            },
+            threshold: 3,
+            windowMinutes: 60,
+            cooldownMinutes: 60
+        );
+
+        $t0 = new \DateTimeImmutable('2026-12-06 12:00:00', new \DateTimeZone('Europe/Rome'));
+
+        // Tentativi 1 e 2: sotto soglia → nessuna email.
+        for ($i = 1; $i <= 2; $i++) {
+            Auditor::reset()->setContext(channel: 'api', ip: '203.0.113.10');
+            $this->assertFalse($service->handleHoneypotBlocked($form, '203.0.113.10', 'https://cliente.it/preventivo', 'spam', [], '/api/embed/x/submit', $t0));
+            Auditor::instance()->flush();
+        }
+        $this->assertCount(0, $sent);
+
+        // Tentativo 3: raggiunge soglia (3) → invia 1 email ai soli Super Admin attivi + registra spam.alert_sent.
+        Auditor::reset()->setContext(channel: 'api', ip: '203.0.113.10');
+        $this->assertTrue($service->handleHoneypotBlocked($form, '203.0.113.10', 'https://cliente.it/preventivo', 'spam', [], '/api/embed/x/submit', $t0->modify('+2 minutes')));
+        Auditor::instance()->flush();
+
+        $this->assertCount(1, $sent);
+        $this->assertEqualsCanonicalizing(['boss1@edysma.test', 'boss2@edysma.test'], $sent[0]['recipients']);
+        $this->assertStringContainsString('3 tentativi di spam', $sent[0]['subject']);
+        $this->assertStringContainsString('Richiesta Preventivo', $sent[0]['subject']);
+        $this->assertStringContainsString('203.0.113.10', $sent[0]['html']);
+        $this->assertStringContainsString("audit-logs?form_id={$form->id}&amp;category=security", $sent[0]['html']);
+
+        $alertLog = AuditLog::where('action', SpamAlertService::ALERT_ACTION)->first();
+        $this->assertNotNull($alertLog);
+        $this->assertSame('ok', $alertLog->outcome);
+        $this->assertSame(3, $alertLog->properties['attempts'] ?? null);
+
+        // Tentativo 4 entro il cooldown (10 minuti dopo): NON invia una seconda email.
+        Auditor::reset()->setContext(channel: 'api', ip: '203.0.113.11');
+        $this->assertFalse($service->handleHoneypotBlocked($form, '203.0.113.11', 'https://cliente.it/preventivo', 'spam', [], '/api/embed/x/submit', $t0->modify('+10 minutes')));
+        Auditor::instance()->flush();
+        $this->assertCount(1, $sent);
+    }
+
+    // 16. Configurazione per-form di spam_alert_*: soglia/destinatari personalizzati e disattivazione per singolo form
+    public function testSpamAlertRespectsPerFormConfigurationAndCustomRecipients(): void
+    {
+        $this->createUser(User::ROLE_SUPER_ADMIN, 'boss@edysma.test');
+
+        $formCustom = Auditor::instance()->withoutAuditing(function (): Form {
+            $f = new Form([
+                'uuid' => '99999999-9999-4999-8999-999999999991',
+                'name' => 'Form Custom Alert',
+                'status' => 'active',
+                'spam_alert_enabled' => true,
+                'spam_alert_threshold' => 2,
+                'spam_alert_window_minutes' => 30,
+                'spam_alert_cooldown_minutes' => 15,
+                'spam_alert_recipients' => ['security@cliente.test'],
+            ]);
+            $f->save();
+            return $f;
+        });
+
+        $formMuted = Auditor::instance()->withoutAuditing(function (): Form {
+            $f = new Form([
+                'uuid' => '99999999-9999-4999-8999-999999999992',
+                'name' => 'Form Solo Log',
+                'status' => 'active',
+                'spam_alert_enabled' => false,
+                'spam_alert_threshold' => 1,
+                'spam_alert_window_minutes' => 60,
+                'spam_alert_cooldown_minutes' => 60,
+            ]);
+            $f->save();
+            return $f;
+        });
+
+        $sent = [];
+        // Nessun override nel costruttore: legge tutto dal modello Form!
+        $service = new SpamAlertService(
+            sender: function (array $recipients, string $subject, string $html, string $text) use (&$sent): void {
+                $sent[] = compact('recipients', 'subject', 'html', 'text');
+            }
+        );
+
+        $t0 = new \DateTimeImmutable('2026-12-06 14:00:00', new \DateTimeZone('Europe/Rome'));
+
+        // Form disattivato: registra comunque nel log, ma NON invia email.
+        Auditor::reset()->setContext(channel: 'api', ip: '198.51.100.1');
+        $this->assertFalse($service->handleHoneypotBlocked($formMuted, '198.51.100.1', null, 'spam', [], '/api/embed/x/submit', $t0));
+        Auditor::instance()->flush();
+        $this->assertCount(0, $sent);
+        $this->assertSame(1, AuditLog::where('form_id', $formMuted->id)->where('action', SpamAlertService::SPAM_ACTION)->count());
+
+        // Form con soglia personalizzata 2 e destinatario custom: 1° tentativo no, 2° tentativo sì verso security@cliente.test.
+        Auditor::reset()->setContext(channel: 'api', ip: '198.51.100.2');
+        $this->assertFalse($service->handleHoneypotBlocked($formCustom, '198.51.100.2', null, 'spam1', [], '/api/embed/x/submit', $t0));
+        Auditor::instance()->flush();
+        $this->assertCount(0, $sent);
+
+        Auditor::reset()->setContext(channel: 'api', ip: '198.51.100.2');
+        $this->assertTrue($service->handleHoneypotBlocked($formCustom, '198.51.100.2', null, 'spam2', [], '/api/embed/x/submit', $t0->modify('+1 minute')));
+        Auditor::instance()->flush();
+
+        $this->assertCount(1, $sent);
+        $this->assertSame(['security@cliente.test'], $sent[0]['recipients']);
+        $this->assertStringContainsString('30 minuti', $sent[0]['html']);
     }
 }

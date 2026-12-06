@@ -103,6 +103,10 @@ final class AuditMiddleware implements MiddlewareInterface
         $response = $handler->handle($request);
 
         try {
+            if ($auditor->isHttpLogSkipped()) {
+                return $response;
+            }
+
             $status = $response->getStatusCode();
             $failureOnly = in_array($routePattern, self::FAILURE_ONLY_PATTERNS, true)
                 || in_array($path, self::FAILURE_ONLY_PATTERNS, true);

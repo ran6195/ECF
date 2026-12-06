@@ -83,6 +83,11 @@ final class FormDefinitionService
         'autoresponder_email_field',
         'autoresponder_subject',
         'autoresponder_body',
+        'spam_alert_enabled',
+        'spam_alert_threshold',
+        'spam_alert_window_minutes',
+        'spam_alert_cooldown_minutes',
+        'spam_alert_recipients',
         'status',
         'fields',
     ];
@@ -217,6 +222,39 @@ final class FormDefinitionService
             }
         }
 
+        // Avvisi anti-spam (honeypot)
+        if (array_key_exists('spam_alert_threshold', $body) && $body['spam_alert_threshold'] !== null) {
+            if (!is_numeric($body['spam_alert_threshold']) || (int) $body['spam_alert_threshold'] < 1 || (int) $body['spam_alert_threshold'] > 1000) {
+                $errors['spam_alert_threshold'][] = 'spam_alert_threshold deve essere un intero tra 1 e 1000.';
+            }
+        }
+        if (array_key_exists('spam_alert_window_minutes', $body) && $body['spam_alert_window_minutes'] !== null) {
+            if (!is_numeric($body['spam_alert_window_minutes']) || (int) $body['spam_alert_window_minutes'] < 1 || (int) $body['spam_alert_window_minutes'] > 1440) {
+                $errors['spam_alert_window_minutes'][] = 'spam_alert_window_minutes deve essere un intero tra 1 e 1440.';
+            }
+        }
+        if (array_key_exists('spam_alert_cooldown_minutes', $body) && $body['spam_alert_cooldown_minutes'] !== null) {
+            if (!is_numeric($body['spam_alert_cooldown_minutes']) || (int) $body['spam_alert_cooldown_minutes'] < 1 || (int) $body['spam_alert_cooldown_minutes'] > 1440) {
+                $errors['spam_alert_cooldown_minutes'][] = 'spam_alert_cooldown_minutes deve essere un intero tra 1 e 1440.';
+            }
+        }
+        if (array_key_exists('spam_alert_recipients', $body) && $body['spam_alert_recipients'] !== null) {
+            if (!is_array($body['spam_alert_recipients'])) {
+                $errors['spam_alert_recipients'][] = 'spam_alert_recipients deve essere un array di indirizzi email.';
+            } else {
+                $invalid = [];
+                foreach ($body['spam_alert_recipients'] as $r) {
+                    $addr = trim((string) $r);
+                    if ($addr !== '' && filter_var($addr, FILTER_VALIDATE_EMAIL) === false) {
+                        $invalid[] = $addr;
+                    }
+                }
+                if ($invalid !== []) {
+                    $errors['spam_alert_recipients'][] = 'Indirizzi email non validi: ' . implode(', ', $invalid);
+                }
+            }
+        }
+
         return $errors;
     }
 
@@ -251,6 +289,11 @@ final class FormDefinitionService
             'autoresponder_email_field' => $existing->autoresponder_email_field,
             'autoresponder_subject' => $existing->autoresponder_subject,
             'autoresponder_body' => $existing->autoresponder_body,
+            'spam_alert_enabled' => $existing->spam_alert_enabled === null ? Form::SPAM_ALERT_DEFAULT_ENABLED : (bool) $existing->spam_alert_enabled,
+            'spam_alert_threshold' => (int) ($existing->spam_alert_threshold ?: Form::SPAM_ALERT_DEFAULT_THRESHOLD),
+            'spam_alert_window_minutes' => (int) ($existing->spam_alert_window_minutes ?: Form::SPAM_ALERT_DEFAULT_WINDOW_MINUTES),
+            'spam_alert_cooldown_minutes' => (int) ($existing->spam_alert_cooldown_minutes ?: Form::SPAM_ALERT_DEFAULT_COOLDOWN_MINUTES),
+            'spam_alert_recipients' => $existing->spam_alert_recipients,
             'status' => $existing->status,
             'fields' => $existing->fields->map(fn (FormField $f) => [
                 'id' => $f->id,
@@ -338,6 +381,11 @@ final class FormDefinitionService
             'autoresponder_email_field' => $this->normalizeEmailFieldKey($body['autoresponder_email_field'] ?? null, $incomingFields),
             'autoresponder_subject' => $this->nullableStr($body['autoresponder_subject'] ?? null),
             'autoresponder_body' => $this->nullableStr($body['autoresponder_body'] ?? null),
+            'spam_alert_enabled' => array_key_exists('spam_alert_enabled', $body) ? !empty($body['spam_alert_enabled']) : Form::SPAM_ALERT_DEFAULT_ENABLED,
+            'spam_alert_threshold' => is_numeric($body['spam_alert_threshold'] ?? null) ? max(1, min(1000, (int) $body['spam_alert_threshold'])) : Form::SPAM_ALERT_DEFAULT_THRESHOLD,
+            'spam_alert_window_minutes' => is_numeric($body['spam_alert_window_minutes'] ?? null) ? max(1, min(1440, (int) $body['spam_alert_window_minutes'])) : Form::SPAM_ALERT_DEFAULT_WINDOW_MINUTES,
+            'spam_alert_cooldown_minutes' => is_numeric($body['spam_alert_cooldown_minutes'] ?? null) ? max(1, min(1440, (int) $body['spam_alert_cooldown_minutes'])) : Form::SPAM_ALERT_DEFAULT_COOLDOWN_MINUTES,
+            'spam_alert_recipients' => $this->normalizeEmailList($body['spam_alert_recipients'] ?? null),
             'status' => is_string($body['status'] ?? null) ? $body['status'] : $defaultStatus,
         ];
     }
@@ -479,6 +527,11 @@ final class FormDefinitionService
             'autoresponder_email_field' => $form->autoresponder_email_field,
             'autoresponder_subject' => $form->autoresponder_subject,
             'autoresponder_body' => $form->autoresponder_body,
+            'spam_alert_enabled' => $form->spam_alert_enabled === null ? Form::SPAM_ALERT_DEFAULT_ENABLED : (bool) $form->spam_alert_enabled,
+            'spam_alert_threshold' => (int) ($form->spam_alert_threshold ?: Form::SPAM_ALERT_DEFAULT_THRESHOLD),
+            'spam_alert_window_minutes' => (int) ($form->spam_alert_window_minutes ?: Form::SPAM_ALERT_DEFAULT_WINDOW_MINUTES),
+            'spam_alert_cooldown_minutes' => (int) ($form->spam_alert_cooldown_minutes ?: Form::SPAM_ALERT_DEFAULT_COOLDOWN_MINUTES),
+            'spam_alert_recipients' => $form->spam_alert_recipients,
             'embed_url' => $embedUrl,
             'embed_snippet' => $embedSnippet,
             'admin_url' => $adminUrl,

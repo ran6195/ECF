@@ -21,6 +21,7 @@ final class AuditCatalog
         'access' => 'Accesso',
         'system' => 'Sistema',
         'publish' => 'Pubblicazione',
+        'security' => 'Sicurezza / Anti-spam',
     ];
 
     /** @var array<string, string> */
@@ -90,6 +91,10 @@ final class AuditCatalog
         'user.updated' => 'Modifica utente',
         'user.deleted' => 'Eliminazione utente',
         'api_key.updated' => 'Aggiornamento chiave API',
+
+        // --- Sicurezza / Anti-spam (category: security) ---
+        'submission.spam_honeypot' => 'Tentativo spam bloccato (honeypot)',
+        'spam.alert_sent' => 'Invio avviso spam ai Super Admin',
 
         // --- Sistema / console (category: system) ---
         'command' => 'Esecuzione comando console',

@@ -46,6 +46,11 @@ const form = reactive({
   autoresponder_email_field: '',
   autoresponder_subject: '',
   autoresponder_body: '',
+  spam_alert_enabled: true,
+  spam_alert_threshold: 5,
+  spam_alert_window_minutes: 60,
+  spam_alert_cooldown_minutes: 60,
+  spam_alert_recipients: [],
 })
 
 // Navigazione a tab dell'editor (elimina lo scroll verticale continuo).
@@ -132,6 +137,12 @@ const activeIntegrationsCount = computed(() => {
   if (form.notify_enabled) n++
   if (form.autoresponder_enabled) n++
   if (form.brevo_enabled) n++
+  return n
+})
+
+const activeAntiSpamCount = computed(() => {
+  let n = 0
+  if (form.spam_alert_enabled) n++
   if (form.recaptcha_enabled) n++
   return n
 })
@@ -142,8 +153,9 @@ const statusLabel = computed(() => ({
   disabled: 'Disabilitato',
 }[form.status] || form.status))
 
-// Destinatari notifica gestiti come testo (un indirizzo per riga).
+// Destinatari notifica e avvisi spam gestiti come testo (un indirizzo per riga).
 const notifyRecipientsText = ref('')
+const spamAlertRecipientsText = ref('')
 
 // Stato SMTP globale + invio email di test.
 const mailStatus = reactive({ loaded: false, configured: true, from_address: null })
@@ -211,7 +223,8 @@ const tabErrors = computed(() => {
     settings: keys.some((k) => ['name', 'description', 'status', 'redirect_url', 'allowed_origins', 'success_message'].includes(k)),
     fields: keys.some((k) => k.startsWith('fields.')),
     style: keys.some((k) => k.startsWith('style')),
-    integrations: keys.some((k) => k.startsWith('recaptcha_') || k.startsWith('brevo_') || k.startsWith('notify_') || k.startsWith('autoresponder_')),
+    integrations: keys.some((k) => k.startsWith('brevo_') || k.startsWith('notify_') || k.startsWith('autoresponder_')),
+    antispam: keys.some((k) => k.startsWith('recaptcha_') || k.startsWith('spam_alert_')),
   }
 })
 
@@ -277,11 +290,16 @@ async function load() {
     Object.assign(form, rest, {
       notify_reply_to_field: rest.notify_reply_to_field || '',
       autoresponder_email_field: rest.autoresponder_email_field || '',
+      spam_alert_enabled: rest.spam_alert_enabled ?? true,
+      spam_alert_threshold: rest.spam_alert_threshold ?? 5,
+      spam_alert_window_minutes: rest.spam_alert_window_minutes ?? 60,
+      spam_alert_cooldown_minutes: rest.spam_alert_cooldown_minutes ?? 60,
     })
     applyStyle(style)
     hydrateFields(fields, false)
     originsText.value = Array.isArray(res.data.allowed_origins) ? res.data.allowed_origins.join('\n') : ''
     notifyRecipientsText.value = Array.isArray(res.data.notify_recipients) ? res.data.notify_recipients.join('\n') : ''
+    spamAlertRecipientsText.value = Array.isArray(res.data.spam_alert_recipients) ? res.data.spam_alert_recipients.join('\n') : ''
   } catch (e) {
     toast.error(e.message || 'Errore nel caricamento del form.')
   } finally {
@@ -296,6 +314,11 @@ function buildPayload() {
     .filter(Boolean)
 
   const notifyRecipients = notifyRecipientsText.value
+    .split('\n')
+    .map((r) => r.trim())
+    .filter(Boolean)
+
+  const spamAlertRecipients = spamAlertRecipientsText.value
     .split('\n')
     .map((r) => r.trim())
     .filter(Boolean)
@@ -323,6 +346,11 @@ function buildPayload() {
     autoresponder_email_field: form.autoresponder_email_field || null,
     autoresponder_subject: form.autoresponder_subject || null,
     autoresponder_body: form.autoresponder_body || null,
+    spam_alert_enabled: !!form.spam_alert_enabled,
+    spam_alert_threshold: Number(form.spam_alert_threshold) || 5,
+    spam_alert_window_minutes: Number(form.spam_alert_window_minutes) || 60,
+    spam_alert_cooldown_minutes: Number(form.spam_alert_cooldown_minutes) || 60,
+    spam_alert_recipients: spamAlertRecipients.length ? spamAlertRecipients : null,
     fields: form.fields.map((f, i) => ({
       id: f.id || undefined,
       key: f.key,
@@ -351,11 +379,16 @@ async function save() {
     Object.assign(form, rest, {
       notify_reply_to_field: rest.notify_reply_to_field || '',
       autoresponder_email_field: rest.autoresponder_email_field || '',
+      spam_alert_enabled: rest.spam_alert_enabled ?? true,
+      spam_alert_threshold: rest.spam_alert_threshold ?? 5,
+      spam_alert_window_minutes: rest.spam_alert_window_minutes ?? 60,
+      spam_alert_cooldown_minutes: rest.spam_alert_cooldown_minutes ?? 60,
     })
     applyStyle(style)
     hydrateFields(fields, true)
     originsText.value = Array.isArray(res.data.allowed_origins) ? res.data.allowed_origins.join('\n') : ''
     notifyRecipientsText.value = Array.isArray(res.data.notify_recipients) ? res.data.notify_recipients.join('\n') : ''
+    spamAlertRecipientsText.value = Array.isArray(res.data.spam_alert_recipients) ? res.data.spam_alert_recipients.join('\n') : ''
 
     toast.success(wasEdit ? 'Modifiche salvate correttamente.' : 'Form creato correttamente.', {
       title: form.name || 'Form',
@@ -375,6 +408,7 @@ async function save() {
       if (tabErrors.value.settings) activeTab.value = 'settings'
       else if (tabErrors.value.fields) activeTab.value = 'fields'
       else if (tabErrors.value.integrations) activeTab.value = 'integrations'
+      else if (tabErrors.value.antispam) activeTab.value = 'antispam'
       else if (tabErrors.value.style) activeTab.value = 'style'
     }
     toast.error(e.message || 'Impossibile salvare il form.', {
@@ -493,6 +527,16 @@ onUnmounted(() => {
               Integrazioni & Email
               <span v-if="activeIntegrationsCount" class="tab-count">{{ activeIntegrationsCount }}</span>
               <span v-if="tabErrors.integrations" class="tab-dot error" title="Errori di validazione"></span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="activeTab === 'antispam'"
+              @click="activeTab = 'antispam'"
+            >
+              Anti-spam
+              <span v-if="activeAntiSpamCount" class="tab-count">{{ activeAntiSpamCount }}</span>
+              <span v-if="tabErrors.antispam" class="tab-dot error" title="Errori di validazione"></span>
             </button>
           </div>
         </div>
@@ -722,67 +766,165 @@ onUnmounted(() => {
             </div>
           </section>
 
-          <!-- Brevo & reCAPTCHA affiancati su schermi ampi (solo Admin/Super Admin) -->
+          <!-- Brevo CRM (solo Admin/Super Admin) -->
           <div v-if="!canViewSecrets" class="alert info small" style="margin-bottom:0">
-            Le configurazioni con chiavi segrete (Brevo CRM e Google reCAPTCHA v2) sono gestite esclusivamente da Admin e Super Admin e vengono preservate automaticamente al salvataggio.
+            La configurazione Brevo CRM (chiave API) è gestita esclusivamente da Admin e Super Admin e viene preservata automaticamente al salvataggio.
           </div>
-          <div v-else class="integrations-row">
-            <section class="card">
-              <div class="flex between" style="margin-bottom:10px">
-                <h3 style="margin:0">Brevo CRM</h3>
-                <span class="badge" :class="form.brevo_enabled && brevoConfigured ? 'active' : 'disabled'">
-                  {{ form.brevo_enabled && brevoConfigured ? 'Attivo' : 'Spento' }}
-                </span>
-              </div>
-              <label class="checkbox-row small">
-                <input type="checkbox" :checked="form.brevo_enabled" :disabled="!form.id" @change="onBrevoToggle($event.target.checked)" />
-                Sincronizza le submission su Brevo
-              </label>
-              <p v-if="!form.id" class="muted small" style="margin:8px 0 0">Salva il form per configurare l'integrazione Brevo.</p>
-              <template v-else-if="form.brevo_enabled">
-                <p v-if="brevoConfigured" class="muted small" style="margin:8px 0 0">
-                  Lista #{{ form.brevo_list_id }} · {{ Object.keys(form.brevo_field_mapping || {}).length }} campi mappati
-                </p>
-                <p v-else class="alert error small" style="margin-top:8px">Configurazione incompleta: completa la connessione a Brevo.</p>
-                <button class="btn small secondary" type="button" style="margin-top:10px" @click="brevoModalOpen = true">
-                  {{ brevoConfigured ? 'Modifica configurazione' : 'Configura Brevo' }}
-                </button>
-              </template>
-              <p v-if="fieldErrors.brevo_api_key" class="alert error small" style="margin-top:8px">{{ fieldErrors.brevo_api_key[0] }}</p>
-              <p v-if="fieldErrors.brevo_list_id" class="alert error small" style="margin-top:6px">{{ fieldErrors.brevo_list_id[0] }}</p>
-              <p v-if="fieldErrors['brevo_field_mapping.EMAIL']" class="alert error small" style="margin-top:6px">{{ fieldErrors['brevo_field_mapping.EMAIL'][0] }}</p>
-            </section>
+          <section v-else class="card" style="margin-bottom:0">
+            <div class="flex between" style="margin-bottom:10px">
+              <h3 style="margin:0">Brevo CRM</h3>
+              <span class="badge" :class="form.brevo_enabled && brevoConfigured ? 'active' : 'disabled'">
+                {{ form.brevo_enabled && brevoConfigured ? 'Attivo' : 'Spento' }}
+              </span>
+            </div>
+            <label class="checkbox-row small">
+              <input type="checkbox" :checked="form.brevo_enabled" :disabled="!form.id" @change="onBrevoToggle($event.target.checked)" />
+              Sincronizza le submission su Brevo
+            </label>
+            <p v-if="!form.id" class="muted small" style="margin:8px 0 0">Salva il form per configurare l'integrazione Brevo.</p>
+            <template v-else-if="form.brevo_enabled">
+              <p v-if="brevoConfigured" class="muted small" style="margin:8px 0 0">
+                Lista #{{ form.brevo_list_id }} · {{ Object.keys(form.brevo_field_mapping || {}).length }} campi mappati
+              </p>
+              <p v-else class="alert error small" style="margin-top:8px">Configurazione incompleta: completa la connessione a Brevo.</p>
+              <button class="btn small secondary" type="button" style="margin-top:10px" @click="brevoModalOpen = true">
+                {{ brevoConfigured ? 'Modifica configurazione' : 'Configura Brevo' }}
+              </button>
+            </template>
+            <p v-if="fieldErrors.brevo_api_key" class="alert error small" style="margin-top:8px">{{ fieldErrors.brevo_api_key[0] }}</p>
+            <p v-if="fieldErrors.brevo_list_id" class="alert error small" style="margin-top:6px">{{ fieldErrors.brevo_list_id[0] }}</p>
+            <p v-if="fieldErrors['brevo_field_mapping.EMAIL']" class="alert error small" style="margin-top:6px">{{ fieldErrors['brevo_field_mapping.EMAIL'][0] }}</p>
+          </section>
+        </div>
 
-            <section class="card">
-              <div class="flex between" style="margin-bottom:10px">
-                <h3 style="margin:0">Anti-spam (reCAPTCHA v2)</h3>
-                <span class="badge" :class="form.recaptcha_enabled ? 'active' : 'disabled'">
-                  {{ form.recaptcha_enabled ? 'Attivo' : 'Spento' }}
-                </span>
-              </div>
-              <label class="checkbox-row small">
-                <input type="checkbox" v-model="form.recaptcha_enabled" />
-                Attiva Google reCAPTCHA v2 ("Non sono un robot")
-              </label>
-              <div v-if="form.recaptcha_enabled" class="nested-box">
-                <p class="muted small" style="margin:0 0 10px">
-                  La site key è legata al dominio registrato nella
-                  <a href="https://www.google.com/recaptcha/admin" target="_blank" rel="noopener noreferrer">console Google</a>
-                  e deve coincidere con le origini autorizzate nel tab Impostazioni.
+        <!-- TAB 5: ANTI-SPAM (Honeypot + Avvisi email + reCAPTCHA v2) -->
+        <div v-show="activeTab === 'antispam'">
+          <section class="card">
+            <div class="flex between wrap" style="margin-bottom:10px;gap:8px">
+              <div>
+                <h3 style="margin:0">Honeypot & Avvisi spam</h3>
+                <p class="muted small" style="margin:3px 0 0">
+                  Il campo trappola invisibile (<code>_ecf_hp</code>) è sempre attivo: scarta i bot in silenzio e registra ogni tentativo nel Registro attività.
                 </p>
+              </div>
+              <span class="badge" :class="form.spam_alert_enabled ? 'active' : 'disabled'">
+                {{ form.spam_alert_enabled ? 'Alert email attivo' : 'Solo log' }}
+              </span>
+            </div>
+
+            <div v-if="form.spam_alert_enabled && mailStatus.loaded && !mailStatus.configured" class="alert error small" style="margin-bottom:12px">
+              Posta in uscita non configurata sul server: gli avvisi email non potranno partire finché SMTP non è configurato in <code>app/.env</code>.
+            </div>
+
+            <label class="checkbox-row small">
+              <input type="checkbox" v-model="form.spam_alert_enabled" :disabled="!canEdit" />
+              Invia avviso email quando i tentativi bloccati dall'honeypot superano la soglia
+            </label>
+
+            <div v-if="form.spam_alert_enabled" class="nested-box">
+              <div class="grid-3">
                 <div class="form-row">
-                  <label class="field-label small">Site key</label>
-                  <input v-model="form.recaptcha_site_key" placeholder="6Lc..." />
-                  <p v-if="fieldErrors.recaptcha_site_key" class="alert error small" style="margin-top:6px">{{ fieldErrors.recaptcha_site_key[0] }}</p>
+                  <label class="field-label small" for="spam-thr">Soglia tentativi</label>
+                  <input
+                    id="spam-thr"
+                    v-model.number="form.spam_alert_threshold"
+                    type="number"
+                    min="1"
+                    max="1000"
+                    :disabled="!canEdit"
+                  />
+                  <p v-if="fieldErrors.spam_alert_threshold" class="alert error small" style="margin-top:6px">{{ fieldErrors.spam_alert_threshold[0] }}</p>
                 </div>
-                <div class="form-row" style="margin-bottom:0">
-                  <label class="field-label small">Secret key</label>
-                  <input v-model="form.recaptcha_secret_key" type="password" placeholder="6Lc..." />
-                  <p v-if="fieldErrors.recaptcha_secret_key" class="alert error small" style="margin-top:6px">{{ fieldErrors.recaptcha_secret_key[0] }}</p>
+                <div class="form-row">
+                  <label class="field-label small" for="spam-win">Finestra (minuti)</label>
+                  <input
+                    id="spam-win"
+                    v-model.number="form.spam_alert_window_minutes"
+                    type="number"
+                    min="1"
+                    max="1440"
+                    :disabled="!canEdit"
+                  />
+                  <p v-if="fieldErrors.spam_alert_window_minutes" class="alert error small" style="margin-top:6px">{{ fieldErrors.spam_alert_window_minutes[0] }}</p>
+                </div>
+                <div class="form-row">
+                  <label class="field-label small" for="spam-cd">Cooldown avvisi (minuti)</label>
+                  <input
+                    id="spam-cd"
+                    v-model.number="form.spam_alert_cooldown_minutes"
+                    type="number"
+                    min="1"
+                    max="1440"
+                    :disabled="!canEdit"
+                  />
+                  <p v-if="fieldErrors.spam_alert_cooldown_minutes" class="alert error small" style="margin-top:6px">{{ fieldErrors.spam_alert_cooldown_minutes[0] }}</p>
                 </div>
               </div>
-            </section>
+
+              <p class="muted small" style="margin:0 0 12px">
+                Regola attiva: invia un avviso email dopo <strong>{{ form.spam_alert_threshold || 5 }}</strong> tentativi bloccati in
+                <strong>{{ form.spam_alert_window_minutes || 60 }}</strong> minuti (al massimo 1 email ogni
+                <strong>{{ form.spam_alert_cooldown_minutes || 60 }}</strong> minuti).
+              </p>
+
+              <div class="form-row" style="margin-bottom:0">
+                <label class="field-label small" for="spam-rec">Destinatari avviso (opzionale, un indirizzo per riga)</label>
+                <textarea
+                  id="spam-rec"
+                  v-model="spamAlertRecipientsText"
+                  rows="2"
+                  :disabled="!canEdit"
+                  placeholder="Lascia vuoto per avvisare automaticamente tutti i Super Admin attivi"
+                ></textarea>
+                <p class="muted small" style="margin:4px 0 0">
+                  Se vuoto, l'avviso viene inviato a tutti gli account Super Admin attivi.
+                </p>
+                <p v-if="fieldErrors.spam_alert_recipients" class="alert error small" style="margin-top:6px">{{ fieldErrors.spam_alert_recipients[0] }}</p>
+              </div>
+            </div>
+
+            <div v-if="form.id && can('view_audit_logs')" style="margin-top:12px">
+              <router-link
+                class="btn small secondary"
+                :to="{ name: 'audit-logs', query: { form_id: String(form.id), category: 'security' } }"
+              >
+                Apri log anti-spam di questo form →
+              </router-link>
+            </div>
+          </section>
+
+          <div v-if="!canViewSecrets" class="alert info small" style="margin-bottom:0">
+            La configurazione Google reCAPTCHA v2 (chiave segreta) è gestita esclusivamente da Admin e Super Admin e viene preservata automaticamente al salvataggio.
           </div>
+          <section v-else class="card" style="margin-bottom:0">
+            <div class="flex between" style="margin-bottom:10px">
+              <h3 style="margin:0">Google reCAPTCHA v2</h3>
+              <span class="badge" :class="form.recaptcha_enabled ? 'active' : 'disabled'">
+                {{ form.recaptcha_enabled ? 'Attivo' : 'Spento' }}
+              </span>
+            </div>
+            <label class="checkbox-row small">
+              <input type="checkbox" v-model="form.recaptcha_enabled" />
+              Attiva Google reCAPTCHA v2 ("Non sono un robot")
+            </label>
+            <div v-if="form.recaptcha_enabled" class="nested-box">
+              <p class="muted small" style="margin:0 0 10px">
+                La site key è legata al dominio registrato nella
+                <a href="https://www.google.com/recaptcha/admin" target="_blank" rel="noopener noreferrer">console Google</a>
+                e deve coincidere con le origini autorizzate nel tab Impostazioni.
+              </p>
+              <div class="form-row">
+                <label class="field-label small">Site key</label>
+                <input v-model="form.recaptcha_site_key" placeholder="6Lc..." />
+                <p v-if="fieldErrors.recaptcha_site_key" class="alert error small" style="margin-top:6px">{{ fieldErrors.recaptcha_site_key[0] }}</p>
+              </div>
+              <div class="form-row" style="margin-bottom:0">
+                <label class="field-label small">Secret key</label>
+                <input v-model="form.recaptcha_secret_key" type="password" placeholder="6Lc..." />
+                <p v-if="fieldErrors.recaptcha_secret_key" class="alert error small" style="margin-top:6px">{{ fieldErrors.recaptcha_secret_key[0] }}</p>
+              </div>
+            </div>
+          </section>
         </div>
       </div>
 

@@ -1,8 +1,10 @@
 <script setup>
 import { ref, reactive, computed, watch, onMounted, onUnmounted } from 'vue'
+import { useRoute } from 'vue-router'
 import { api } from '../api/client'
 import { useToast } from '../composables/useToast'
 
+const route = useRoute()
 const toast = useToast()
 
 const items = ref([])
@@ -14,6 +16,7 @@ const categories = ref({
   change: 'Modifica dati',
   publish: 'Pubblicazione',
   system: 'Sistema',
+  security: 'Sicurezza / Anti-spam',
 })
 const outcomes = ref({
   ok: 'Riuscito',
@@ -40,15 +43,15 @@ let latestId = 0
 let liveTimer = null
 
 const filters = reactive({
-  user: '',
-  form_id: '',
-  category: '',
-  outcome: '',
-  channel: '',
-  date_from: '',
-  date_to: '',
-  ip: '',
-  request_id: '',
+  user: typeof route.query.user === 'string' ? route.query.user : '',
+  form_id: typeof route.query.form_id === 'string' ? route.query.form_id : '',
+  category: typeof route.query.category === 'string' ? route.query.category : '',
+  outcome: typeof route.query.outcome === 'string' ? route.query.outcome : '',
+  channel: typeof route.query.channel === 'string' ? route.query.channel : '',
+  date_from: typeof route.query.date_from === 'string' ? route.query.date_from : '',
+  date_to: typeof route.query.date_to === 'string' ? route.query.date_to : '',
+  ip: typeof route.query.ip === 'string' ? route.query.ip : '',
+  request_id: typeof route.query.request_id === 'string' ? route.query.request_id : '',
   per_page: 30,
 })
 
@@ -269,6 +272,7 @@ function categoryClass(cat) {
     case 'change': return 'cat-change'
     case 'publish': return 'cat-publish'
     case 'system': return 'cat-system'
+    case 'security': return 'cat-security'
     default: return 'cat-view'
   }
 }
@@ -932,6 +936,8 @@ onUnmounted(() => {
 .cat-publish .cat-dot { background: var(--ed-ok); }
 .cat-system { background: var(--ed-surface-alt); color: var(--ed-fg); border-color: var(--ed-line); }
 .cat-system .cat-dot { background: var(--ed-fg); }
+.cat-security { background: var(--ed-high-bg); color: var(--ed-high); border-color: transparent; }
+.cat-security .cat-dot { background: var(--ed-high); }
 
 .action-title {
   font-weight: 600;

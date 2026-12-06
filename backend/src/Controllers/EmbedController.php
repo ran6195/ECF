@@ -12,6 +12,7 @@ use Ecf\Services\FormRenderer;
 use Ecf\Services\FormValidator;
 use Ecf\Services\NotificationService;
 use Ecf\Services\RecaptchaVerifier;
+use Ecf\Services\SpamAlertService;
 use Ecf\Support\Response;
 use Psr\Http\Message\ResponseInterface as Response7;
 use Psr\Http\Message\ServerRequestInterface as Request;
@@ -73,9 +74,20 @@ final class EmbedController
 
         $input = (array) ($request->getParsedBody() ?? []);
 
-        // Honeypot valorizzato → silent drop: rispondo ok senza salvare.
+        // Honeypot valorizzato → silent drop: rispondo ok senza salvare, ma
+        // registro il tentativo nel Registro attività (categoria security) e
+        // avviso i Super Admin via email se la soglia oraria viene superata.
         $honeypot = $input[FormRenderer::HONEYPOT_KEY] ?? '';
         if (is_string($honeypot) && trim($honeypot) !== '') {
+            (new SpamAlertService())->handleHoneypotBlocked(
+                $form,
+                $this->clientIp($request),
+                $this->str($input['source_url'] ?? null, 500),
+                $honeypot,
+                $input,
+                $request->getUri()->getPath()
+            );
+
             return Response::success(
                 $response,
                 ['redirect_url' => $form->redirect_url ?: null],

@@ -115,6 +115,11 @@ if (!$schema->hasTable('forms')) {
         $t->string('autoresponder_email_field', 100)->nullable();
         $t->string('autoresponder_subject', 190)->nullable();
         $t->text('autoresponder_body')->nullable();
+        $t->boolean('spam_alert_enabled')->default(true);
+        $t->unsignedSmallInteger('spam_alert_threshold')->default(5);
+        $t->unsignedSmallInteger('spam_alert_window_minutes')->default(60);
+        $t->unsignedSmallInteger('spam_alert_cooldown_minutes')->default(60);
+        $t->json('spam_alert_recipients')->nullable();
         $t->enum('status', ['draft', 'active', 'disabled'])->default('draft');
         $t->timestamps();
     });
@@ -171,6 +176,18 @@ if ($schema->hasTable('forms') && !$schema->hasColumn('forms', 'notify_enabled')
         $t->text('autoresponder_body')->nullable()->after('autoresponder_subject');
     });
     echo "Aggiunte colonne: forms.notify_*, autoresponder_*\n";
+}
+
+// --- forms.spam_alert_* (per installazioni preesistenti) ---
+if ($schema->hasTable('forms') && !$schema->hasColumn('forms', 'spam_alert_enabled')) {
+    $schema->table('forms', function (Blueprint $t) {
+        $t->boolean('spam_alert_enabled')->default(true)->after('autoresponder_body');
+        $t->unsignedSmallInteger('spam_alert_threshold')->default(5)->after('spam_alert_enabled');
+        $t->unsignedSmallInteger('spam_alert_window_minutes')->default(60)->after('spam_alert_threshold');
+        $t->unsignedSmallInteger('spam_alert_cooldown_minutes')->default(60)->after('spam_alert_window_minutes');
+        $t->json('spam_alert_recipients')->nullable()->after('spam_alert_cooldown_minutes');
+    });
+    echo "Aggiunte colonne: forms.spam_alert_*\n";
 }
 
 // --- form_fields ---

@@ -42,6 +42,9 @@ final class Auditor
 
     private int $pauseDepth = 0;
 
+    /** Se true, AuditMiddleware non emette la voce HTTP generica per questa richiesta. */
+    private bool $skipHttpLog = false;
+
     /**
      * Writer personalizzabile (usato nei test PHPUnit per ispezionare i batch
      * scritti o simulare errori DB). Se null scrive su Capsule::table('audit_logs').
@@ -152,6 +155,17 @@ final class Auditor
     public function isPaused(): bool
     {
         return $this->pauseDepth > 0;
+    }
+
+    /** Sopprime la voce HTTP generica del middleware quando un evento specifico la sostituisce (es. honeypot). */
+    public function skipHttpLog(): void
+    {
+        $this->skipHttpLog = true;
+    }
+
+    public function isHttpLogSkipped(): bool
+    {
+        return $this->skipHttpLog;
     }
 
     /**
