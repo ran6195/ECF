@@ -82,7 +82,10 @@ final class ApiSchemaService
                 'privacy_consent' => [
                     'description' => 'Checkbox consenso privacy (sempre obbligatoria lato server).',
                     'required_forced' => true,
-                    'validation' => ['link_url (obbligatorio)', 'link_text'],
+                    'validation' => [
+                        'link_url (obbligatorio: URL http(s) oppure percorso relativo al sito ospite, es. /privacy.html)',
+                        'link_text',
+                    ],
                 ],
                 'time_slot' => [
                     'description' => 'Select di fasce orarie generate automaticamente tra start_time ed end_time.',
@@ -411,7 +414,10 @@ final class ApiSchemaService
                                     'minLength' => ['type' => 'integer'],
                                     'maxLength' => ['type' => 'integer'],
                                     'regex' => ['type' => 'string'],
-                                    'link_url' => ['type' => 'string', 'format' => 'uri', 'description' => 'Obbligatorio per privacy_consent.'],
+                                    'link_url' => [
+                                        'type' => 'string',
+                                        'description' => 'Obbligatorio per privacy_consent. Accetta URL assoluti http(s) oppure percorsi relativi al sito ospite (es. /privacy.html, /it/privacy?lang=it#top, privacy.html). Blocca protocol-relative (//) e schemi non HTTP.',
+                                    ],
                                     'link_text' => ['type' => 'string'],
                                     'start_time' => ['type' => 'string', 'pattern' => '^([01]\\d|2[0-3]):[0-5]\\d$'],
                                     'end_time' => ['type' => 'string', 'pattern' => '^([01]\\d|2[0-3]):[0-5]\\d$'],

@@ -244,6 +244,10 @@ final class ApiV1Test extends TestCase
             FormDefinitionService::FIELD_TYPES,
             $openApi['components']['schemas']['FormFieldInput']['properties']['type']['enum']
         );
+        // link_url accetta sia URL http(s) sia percorsi relativi: non deve avere format: "uri".
+        $linkUrlSchema = $openApi['components']['schemas']['FormFieldInput']['properties']['validation']['properties']['link_url'];
+        $this->assertArrayNotHasKey('format', $linkUrlSchema);
+        $this->assertStringContainsString('/privacy.html', $linkUrlSchema['description']);
     }
 
     public function testApiKeyGenerationHashingScopesAndLifecycle(): void
@@ -270,5 +274,82 @@ final class ApiV1Test extends TestCase
             ['forms:read', 'forms:publish'],
             ApiKey::sanitizeScopes(['forms:read', 'invalid:scope', 'forms:publish', 'forms:read'])
         );
+    }
+
+    public function testPrivacyLinkUrlAcceptsHttpAndRelativePathsAndRejectsUnsafeInputs(): void
+    {
+        $accepted = [
+            'https://esempio.it/privacy',
+            'http://localhost:3000/privacy',
+            '/privacy.html',
+            '/it/privacy-policy#gdpr',
+            '/it/privacy?lang=it#top',
+            '/it/privacy?lang=it&v=2#top',
+            'privacy.html',
+            'legal/privacy.html',
+        ];
+
+        $service = new FormDefinitionService();
+        foreach ($accepted as $url) {
+            $this->assertSame($url, FormDefinitionService::normalizePrivacyLinkUrl($url), "Doveva accettare: {$url}");
+
+            $payload = [
+                'name' => 'Test Privacy',
+                'fields' => [
+                    [
+                        'key' => 'privacy',
+                        'label' => 'Accetto la',
+                        'type' => 'privacy_consent',
+                        'validation' => ['link_url' => $url, 'link_text' => 'Privacy Policy'],
+                    ],
+                ],
+            ];
+            $this->assertSame([], $service->validateStrict($payload), "validateStrict doveva accettare: {$url}");
+
+            $html = (new FormRenderer())->render($service->buildInMemoryForm($payload));
+            $expectedHref = htmlspecialchars($url, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+            $this->assertStringContainsString(
+                '<a href="' . $expectedHref . '" target="_blank" rel="noopener noreferrer">Privacy Policy</a>',
+                $html
+            );
+        }
+
+        $rejected = [
+            '',
+            '   ',
+            '//evil.com/privacy',
+            '///evil.com/privacy',
+            'javascript:alert(1)',
+            'JaVaScRiPt:alert(1)',
+            "java\tscript:alert(1)",
+            "java\nscript:alert(1)",
+            'data:text/html,test',
+            'vbscript:msgbox(1)',
+            'ftp://esempio.it/privacy',
+            'file:///etc/passwd',
+            '/privacy.html" onclick="alert(1)',
+            "/privacy.html' onclick='alert(1)",
+            '/privacy<script>',
+            '/\\evil.com/privacy',
+            '/privacy policy.html',
+            "/privacy.html\n",
+        ];
+
+        foreach ($rejected as $bad) {
+            $this->assertNull(FormDefinitionService::normalizePrivacyLinkUrl($bad), "Doveva rifiutare: {$bad}");
+
+            $errors = $service->validateStrict([
+                'name' => 'Test Privacy Bad',
+                'fields' => [
+                    [
+                        'key' => 'privacy',
+                        'label' => 'Privacy',
+                        'type' => 'privacy_consent',
+                        'validation' => ['link_url' => $bad],
+                    ],
+                ],
+            ]);
+            $this->assertArrayHasKey('fields.0.validation.link_url', $errors, "validateStrict doveva rifiutare: {$bad}");
+        }
     }
 }

@@ -505,8 +505,8 @@ final class FormController
 
             if (($f['type'] ?? '') === 'privacy_consent') {
                 $linkUrl = (array) ($f['validation'] ?? []);
-                if ($this->normalizeUrl($linkUrl['link_url'] ?? null) === null) {
-                    $errors["fields.$i.link_url"][] = 'Il link alla pagina privacy è obbligatorio e deve essere una URL valida.';
+                if (FormDefinitionService::normalizePrivacyLinkUrl($linkUrl['link_url'] ?? null) === null) {
+                    $errors["fields.$i.link_url"][] = 'Il link alla pagina privacy è obbligatorio e deve essere una URL http(s) valida o un percorso relativo (es. /privacy.html).';
                 }
             }
         }
@@ -714,7 +714,7 @@ final class FormController
             }
             if (isset($value[$k]) && $value[$k] !== '' && $value[$k] !== null) {
                 if ($k === 'link_url') {
-                    $url = $this->normalizeUrl($value[$k]);
+                    $url = FormDefinitionService::normalizePrivacyLinkUrl($value[$k]);
                     if ($url !== null) {
                         $out[$k] = $url;
                     }

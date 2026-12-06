@@ -647,8 +647,8 @@ final class FormDefinitionService
             }
 
             if ($type === 'privacy_consent') {
-                if ($this->normalizeUrl($val['link_url'] ?? null) === null) {
-                    $errors["fields.{$i}.validation.link_url"][] = 'Il campo privacy_consent richiede validation.link_url con una URL http(s) valida.';
+                if (self::normalizePrivacyLinkUrl($val['link_url'] ?? null) === null) {
+                    $errors["fields.{$i}.validation.link_url"][] = 'Il campo privacy_consent richiede validation.link_url con una URL http(s) valida o un percorso relativo (es. /privacy.html).';
                 }
             }
 
@@ -840,7 +840,7 @@ final class FormDefinitionService
             }
             if (isset($value[$k]) && $value[$k] !== '' && $value[$k] !== null) {
                 if ($k === 'link_url') {
-                    $url = $this->normalizeUrl($value[$k]);
+                    $url = self::normalizePrivacyLinkUrl($value[$k]);
                     if ($url !== null) {
                         $out[$k] = $url;
                     }
@@ -896,6 +896,84 @@ final class FormDefinitionService
 
         $scheme = parse_url($url, PHP_URL_SCHEME);
         if (!in_array($scheme, ['http', 'https'], true)) {
+            return null;
+        }
+
+        return $url;
+    }
+
+    /**
+     * Valida e normalizza `validation.link_url` per i campi `privacy_consent`.
+     *
+     * Accetta:
+     * - URL assoluti validi `http://` o `https://`;
+     * - percorsi root-relative con singolo `/` iniziale (es. `/privacy.html`, `/it/privacy?lang=it#top`);
+     * - percorsi relativi semplici senza schema (es. `privacy.html`, `legal/privacy.html`).
+     *
+     * Rifiuta rigorosamente URL protocol-relative (`//evil.com`), schemi non-HTTP
+     * (`javascript:`, `data:`, `vbscript:`, `file:`, `ftp:`, anche case misto),
+     * stringhe vuote, whitespace, caratteri di controllo, `<`, `>`, `"`, `'` e `\`.
+     */
+    public static function normalizePrivacyLinkUrl(mixed $value): ?string
+    {
+        if (!is_string($value)) {
+            return null;
+        }
+
+        // Blocca caratteri di controllo (incl. CR, LF, TAB, NUL) prima di qualsiasi trim.
+        if (preg_match('/[\x00-\x1F\x7F]/', $value) === 1) {
+            return null;
+        }
+
+        $url = trim($value, ' ');
+        if ($url === '' || mb_strlen($url) > 2048) {
+            return null;
+        }
+
+        // Blocca whitespace interno, angle bracket, apici e backslash (XSS / open redirect).
+        if (preg_match('/[\s<>"\'\\\\]/u', $url) === 1) {
+            return null;
+        }
+
+        // 1) URL assoluti http:// o https://
+        if (preg_match('#^https?://#i', $url) === 1) {
+            if (filter_var($url, FILTER_VALIDATE_URL) === false) {
+                return null;
+            }
+            $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
+            $host = (string) parse_url($url, PHP_URL_HOST);
+
+            return in_array($scheme, ['http', 'https'], true) && $host !== '' ? $url : null;
+        }
+
+        // 2) Blocca URL protocol-relative (//evil.com/...)
+        if (str_starts_with($url, '//')) {
+            return null;
+        }
+
+        // 3) Percorsi root-relative con singolo `/` iniziale (es. /privacy.html, /it/privacy?lang=it#top)
+        if (str_starts_with($url, '/')) {
+            $parsed = parse_url($url);
+            if ($parsed === false || isset($parsed['scheme']) || isset($parsed['host'])) {
+                return null;
+            }
+
+            return $url;
+        }
+
+        // 4) Percorsi relativi semplici senza schema (es. privacy.html, legal/privacy.html)
+        // Qualunque `:` prima di `/`, `?` o `#` viene rifiutato (blocca javascript:, data:, vbscript:, ftp:, file:, ...).
+        $firstPart = preg_split('#[/?\#]#', $url, 2)[0] ?? '';
+        if ($firstPart === '' || str_contains($firstPart, ':')) {
+            return null;
+        }
+
+        $parsed = parse_url($url);
+        if ($parsed === false || isset($parsed['scheme']) || isset($parsed['host'])) {
+            return null;
+        }
+
+        if (preg_match('#^[a-zA-Z0-9._~%-]+(?:/[a-zA-Z0-9._~%-]*)*(?:\?[a-zA-Z0-9._~%!$&()*+,;=:@/?-]*)?(?:\#[a-zA-Z0-9._~%!$&()*+,;=:@/?-]*)?$#', $url) !== 1) {
             return null;
         }
 

@@ -144,8 +144,8 @@ function autoKey() {
         <span class="field-label">Link informativa privacy</span>
         <div class="grid-2">
           <div>
-            <label class="field-label small">URL pagina privacy</label>
-            <input :value="field.validation?.link_url" @input="ensureValidation(); field.validation.link_url = $event.target.value" placeholder="https://www.miosito.it/privacy" />
+            <label class="field-label small">URL o percorso pagina privacy</label>
+            <input type="text" :value="field.validation?.link_url" @input="ensureValidation(); field.validation.link_url = $event.target.value" placeholder="https://esempio.it/privacy oppure /privacy.html" />
           </div>
           <div>
             <label class="field-label small">Testo del link</label>
