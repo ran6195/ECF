@@ -159,6 +159,11 @@ final class AuditCatalog
         'POST /api/v1/forms/{identifier}/duplicate' => 'API v1 · Duplicazione form',
         'GET /api/v1/forms/{identifier}/submissions' => 'API v1 · Lettura submission',
 
+        // --- Server MCP (Streamable HTTP) ---
+        'POST /mcp' => 'MCP · Chiamata JSON-RPC',
+        'GET /mcp' => 'MCP · Richiesta GET non supportata',
+        'DELETE /mcp' => 'MCP · Chiusura sessione',
+
         // --- Rotte Embed pubbliche ---
         'POST /api/embed/{uuid}/submit' => 'Invio pubblico form (embed)',
     ];

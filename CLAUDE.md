@@ -49,7 +49,9 @@ L'anteprima dell'admin **non** riproduce il rendering: `FormPreview.vue` chiama 
 
 Le rotte stanno tutte in `backend/src/bootstrap.php`. Il dettaglio form viaggia come `{ ...form, fields[] }`: il `PUT` manda l'oggetto intero e `FormController::syncFields()` fa il diff (cancella prima i campi rimossi, così le loro `key` si liberano per il vincolo `UNIQUE(form_id, key)`).
 
-Per automazioni e agenti AI è esposta un'interfaccia RESTful dedicata sotto `/api/v1/*` (`ApiV1Controller`, `FormDefinitionService`, `ApiSchemaService`): autenticata via API Key con scope granulari (`ApiKeyMiddleware`, gestite dall'admin in `/api/api-keys`), con validazione **strict** (nessuno scarto silenzioso), `PATCH` parziale, `Idempotency-Key`, segreti sempre mascherati in lettura e discovery dinamica su `GET /api/v1/schema` e `GET /api/v1/openapi.json`.
+Per automazioni e agenti AI sono esposte due interfacce autenticate dalle stesse API Key con scope granulari (`ApiKeyMiddleware`, gestite dall'admin in `/api/api-keys`, inclusi `forms:*`, `submissions:read` e `audit:read`):
+- **RESTful v1** sotto `/api/v1/*` (`ApiV1Controller`, `FormDefinitionService`, `ApiSchemaService`): validazione **strict** (nessuno scarto silenzioso), `PATCH` parziale, `Idempotency-Key`, segreti sempre mascherati in lettura e discovery dinamica su `GET /api/v1/schema` e `GET /api/v1/openapi.json`.
+- **Server MCP nativo** su `/mcp` (`McpController`, `McpServerService`): trasporto Streamable HTTP stateless (JSON-RPC 2.0 su `POST /mcp`, compatibile con hosting Aruba senza daemon esterni), con filtro automatico di tool e risorse (`ecf://schema`, `ecf://forms`) in base agli scope della chiave API.
 
 Il pannello admin implementa una gerarchia utenti a 4 ruoli (`super_admin > admin > editor > viewer`, Opzione A — team interno) in `User` + `UserController` + `AuthMiddleware`: `AuthMiddleware` verifica live su DB `is_active` e `token_version` (revoca immediata su cambio ruolo/password/disattivazione) e applica le capability per rotta; `UserController` garantisce non-escalation e protezione dell'ultimo `super_admin` attivo.
 

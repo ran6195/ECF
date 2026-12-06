@@ -11,6 +11,7 @@ use Ecf\Controllers\BrevoController;
 use Ecf\Controllers\EmbedController;
 use Ecf\Controllers\FormController;
 use Ecf\Controllers\MailController;
+use Ecf\Controllers\McpController;
 use Ecf\Controllers\SubmissionController;
 use Ecf\Controllers\UserController;
 use Ecf\Middleware\AdminCorsMiddleware;
@@ -147,6 +148,16 @@ return (static function () {
             ->add(new ApiKeyMiddleware('forms:write'));
         $group->get('/forms/{identifier}/submissions', [ApiV1Controller::class, 'listSubmissions'])
             ->add(new ApiKeyMiddleware('submissions:read'));
+    })->add(new AdminCorsMiddleware());
+
+    // --- Server MCP (Model Context Protocol, Streamable HTTP stateless su /mcp) ---
+    // Autenticato con le stesse Chiavi API (Bearer / X-API-Key); i singoli tool/risorse
+    // vengono filtrati e verificati in base agli scope granulari della chiave.
+    $app->group('/mcp', function ($group) {
+        $group->post('', [McpController::class, 'handlePost'])->add(new ApiKeyMiddleware());
+        $group->get('', [McpController::class, 'handleGet'])->add(new ApiKeyMiddleware());
+        $group->delete('', [McpController::class, 'handleDelete'])->add(new ApiKeyMiddleware());
+        $group->options('', fn ($request, $response) => $response->withStatus(204));
     })->add(new AdminCorsMiddleware());
 
     // Preflight OPTIONS per le rotte admin (non coperte dai metodi sopra).

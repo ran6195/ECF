@@ -28,6 +28,25 @@ const apiOrigin = computed(() => {
 
 const schemaUrl = computed(() => `${apiOrigin.value}/api/v1/schema`)
 const openApiUrl = computed(() => `${apiOrigin.value}/api/v1/openapi.json`)
+const mcpUrl = computed(() => `${apiOrigin.value}/mcp`)
+
+const mcpConfigExample = computed(() => {
+  const token = createdKey.value?.token || 'ecf_LA_TUA_CHIAVE'
+  return JSON.stringify(
+    {
+      mcpServers: {
+        ecf: {
+          url: mcpUrl.value,
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        },
+      },
+    },
+    null,
+    2,
+  )
+})
 
 const curlExample = computed(() => {
   const token = createdKey.value?.token || 'ecf_LA_TUA_CHIAVE'
@@ -122,10 +141,16 @@ async function purgeKey(item) {
 }
 
 async function copyText(text, label) {
+  const messages = {
+    token: 'Chiave API copiata negli appunti.',
+    curl: 'Comando curl copiato negli appunti.',
+    mcp: 'Configurazione MCP copiata negli appunti.',
+    'mcp-url': 'URL endpoint MCP copiato negli appunti.',
+  }
   try {
     await navigator.clipboard.writeText(text)
     copied.value = label
-    toast.success(label === 'token' ? 'Chiave API copiata negli appunti.' : 'Comando curl copiato negli appunti.')
+    toast.success(messages[label] || 'Copiato negli appunti.')
     setTimeout(() => {
       if (copied.value === label) copied.value = ''
     }, 2000)
@@ -147,8 +172,8 @@ onMounted(load)
   <div class="container">
     <div class="page-head">
       <div>
-        <h1>Chiavi API (v1)</h1>
-        <p>Accesso RESTful per agenti AI e automazioni, con permessi granulari (scope) e revoca immediata.</p>
+        <h1>Chiavi API &amp; MCP</h1>
+        <p>Accesso RESTful (<code>/api/v1</code>) e Server MCP (<code>/mcp</code>) per agenti AI e automazioni, con permessi granulari (scope) e revoca immediata.</p>
       </div>
       <div class="flex wrap">
         <a :href="schemaUrl" target="_blank" rel="noopener" class="btn small secondary">Schema AI</a>
@@ -173,11 +198,14 @@ onMounted(load)
         </button>
       </div>
 
-      <div class="small muted" style="margin-bottom:6px">Esempio rapido di chiamata:</div>
+      <div class="small muted" style="margin-bottom:6px">Esempio rapido di chiamata REST:</div>
       <code class="snippet">{{ curlExample }}</code>
-      <div style="margin-top:8px">
+      <div class="flex wrap" style="margin-top:8px">
         <button class="btn small secondary" type="button" @click="copyText(curlExample, 'curl')">
           {{ copied === 'curl' ? 'Copiato!' : 'Copia comando curl' }}
+        </button>
+        <button class="btn small secondary" type="button" @click="copyText(mcpConfigExample, 'mcp')">
+          {{ copied === 'mcp' ? 'Copiato!' : 'Copia config MCP' }}
         </button>
       </div>
     </div>
@@ -253,7 +281,7 @@ onMounted(load)
 
       <div v-if="loading" style="padding:0 20px 18px" class="muted">Caricamento...</div>
       <div v-else-if="!keys.length" style="padding:0 20px 18px" class="muted small">
-        Nessuna chiave API generata. Creane una qui sopra per abilitare l'accesso su <code>/api/v1/</code>.
+        Nessuna chiave API generata. Creane una qui sopra per abilitare l'accesso su <code>/api/v1/</code> e <code>/mcp</code>.
       </div>
 
       <div v-else style="overflow-x:auto">
@@ -307,6 +335,43 @@ onMounted(load)
         </table>
       </div>
     </div>
+
+    <!-- Configurazione Server MCP (Streamable HTTP) -->
+    <div class="card">
+      <div class="flex between wrap" style="margin-bottom:10px">
+        <div>
+          <h2 style="margin:0 0 4px; font-size:16px">Server MCP (Streamable HTTP)</h2>
+          <p class="muted small" style="margin:0">
+            Collega Antigravity, Claude Desktop, Cursor o qualsiasi client MCP compatibile direttamente a ECF.
+            I tool esposti si adattano automaticamente agli scope della chiave API usata.
+          </p>
+        </div>
+        <span class="scope-badge">JSON-RPC 2.0 · Stateless</span>
+      </div>
+
+      <div class="form-row" style="margin-bottom:12px">
+        <label class="field-label">Endpoint MCP</label>
+        <div class="flex wrap">
+          <code class="snippet" style="flex:1; margin:0">{{ mcpUrl }}</code>
+          <button class="btn small secondary" type="button" @click="copyText(mcpUrl, 'mcp-url')">
+            {{ copied === 'mcp-url' ? 'Copiato!' : 'Copia URL' }}
+          </button>
+        </div>
+      </div>
+
+      <div class="form-row" style="margin-bottom:0">
+        <div class="flex between wrap" style="margin-bottom:6px">
+          <label class="field-label" style="margin:0">
+            Configurazione JSON client MCP
+            <span v-if="createdKey" class="muted" style="font-weight:400"> (con la chiave appena creata)</span>
+          </label>
+          <button class="btn small secondary" type="button" @click="copyText(mcpConfigExample, 'mcp')">
+            {{ copied === 'mcp' ? 'Copiato!' : 'Copia JSON' }}
+          </button>
+        </div>
+        <pre class="snippet mcp-pre">{{ mcpConfigExample }}</pre>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -352,5 +417,11 @@ onMounted(load)
   background: var(--ed-line-soft);
   color: var(--ed-ink);
   border: 1px solid var(--ed-line);
+}
+.mcp-pre {
+  margin: 0;
+  white-space: pre;
+  overflow-x: auto;
+  display: block;
 }
 </style>

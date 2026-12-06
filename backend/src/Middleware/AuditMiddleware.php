@@ -76,7 +76,7 @@ final class AuditMiddleware implements MiddlewareInterface
         }
 
         $auditor = Auditor::reset();
-        $channel = (str_starts_with($path, '/api/v1/') || str_starts_with($path, '/api/embed/'))
+        $channel = (str_starts_with($path, '/api/v1/') || str_starts_with($path, '/api/embed/') || $path === '/mcp' || str_starts_with($path, '/mcp/'))
             ? 'api'
             : 'web';
 

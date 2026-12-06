@@ -34,7 +34,8 @@ class ApiKey extends Model
         'forms:write' => 'Crea, modifica e duplica form (di default in bozza se manca forms:publish).',
         'forms:publish' => 'Consente di cambiare lo stato di un form in active o disabled.',
         'forms:delete' => 'Consente di eliminare definitivamente un form.',
-        'submissions:read' => 'Legge le submission raccolte dai form.',
+        'submissions:read' => 'Legge le submission raccolte dai form (live e importate).',
+        'audit:read' => 'Consulta il Registro attività e i log anti-spam (consigliato solo per chiavi amministrative).',
     ];
 
     /** Default prudente per agenti AI: lettura + creazione/modifica in bozza. */
