@@ -71,6 +71,7 @@ final class AuditCatalog
         'password_reset_requested' => 'Richiesta recupero password',
         'password_reset' => 'Impostazione nuova password via link',
         'user.invited' => 'Invio email di invito utente',
+        'user.forms_assigned' => 'Modifica form assegnati all\'utente',
         'api_key.created' => 'Creazione chiave API',
         'api_key.revoked' => 'Revoca chiave API',
         'api_key.deleted' => 'Eliminazione chiave API',

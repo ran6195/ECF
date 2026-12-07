@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ecf\Controllers;
 
+use Ecf\Models\Form;
 use Ecf\Models\PasswordToken;
 use Ecf\Models\User;
 use Ecf\Services\Auditor;
@@ -34,7 +35,7 @@ final class UserController
         /** @var User $actor */
         $actor = $request->getAttribute('user');
 
-        $users = User::with('parent')
+        $users = User::with(['parent', 'forms'])
             ->get()
             ->sort(function (User $a, User $b) {
                 $rankCmp = $b->roleRank() <=> $a->roleRank();
@@ -85,6 +86,8 @@ final class UserController
             $errors['role'][] = 'Non hai i permessi per assegnare il ruolo selezionato.';
         }
 
+        $formIds = $this->parseFormIds($body, $errors);
+
         if ($sendInvite) {
             if (!MailerService::isConfigured()) {
                 $errors['send_invite'][] = 'Posta SMTP non configurata sul server: imposta una password manuale.';
@@ -116,6 +119,9 @@ final class UserController
             'token_version' => 1,
         ]);
         $user->save();
+        if ($formIds !== null && $user->canBeRestrictedToForms()) {
+            $this->syncForms($user, $formIds);
+        }
 
         $inviteWarning = null;
         if ($sendInvite) {
@@ -192,6 +198,8 @@ final class UserController
             $errors['password'][] = 'La password deve avere almeno ' . AuthController::MIN_PASSWORD_LENGTH . ' caratteri.';
         }
 
+        $formIds = $this->parseFormIds($body, $errors);
+
         // Guardia: non si può disattivare o degradare l'ultimo super_admin attivo.
         $losingSuperAdmin = $target->isSuperAdmin() && $target->is_active
             && ($role !== User::ROLE_SUPER_ADMIN || !$isActive);
@@ -224,6 +232,10 @@ final class UserController
             $target->token_version = ((int) $target->token_version) + 1;
         }
         $target->save();
+        if ($formIds !== null || !$target->canBeRestrictedToForms()) {
+            // Promosso ad Admin: le assegnazioni non avrebbero più effetto, le azzero.
+            $this->syncForms($target, $target->canBeRestrictedToForms() ? $formIds : []);
+        }
         $target->load('parent');
 
         return Response::success($response, $this->serializeForManager($target, $actor), 'Utente aggiornato.');
@@ -285,6 +297,62 @@ final class UserController
         $target->delete();
 
         return Response::success($response, null, 'Utente eliminato.');
+    }
+
+    /**
+     * Legge "form_ids" dal body. null = chiave assente (assegnazioni invariate);
+     * array vuoto = accesso a tutti i form.
+     *
+     * @param array<string, mixed> $body
+     * @param array<string, list<string>> $errors
+     * @return list<int>|null
+     */
+    private function parseFormIds(array $body, array &$errors): ?array
+    {
+        if (!array_key_exists('form_ids', $body) || $body['form_ids'] === null) {
+            return null;
+        }
+        if (!is_array($body['form_ids'])) {
+            $errors['form_ids'][] = 'Elenco form non valido.';
+            return null;
+        }
+
+        $ids = [];
+        foreach ($body['form_ids'] as $id) {
+            if (!is_int($id) && !(is_string($id) && ctype_digit($id))) {
+                $errors['form_ids'][] = 'Elenco form non valido.';
+                return null;
+            }
+            $ids[(int) $id] = (int) $id;
+        }
+        $ids = array_values($ids);
+
+        if ($ids !== [] && Form::whereIn('id', $ids)->count() !== count($ids)) {
+            $errors['form_ids'][] = 'Uno o più form selezionati non esistono.';
+            return null;
+        }
+
+        return $ids;
+    }
+
+    /** @param list<int> $formIds */
+    private function syncForms(User $user, array $formIds): void
+    {
+        $before = $user->assignedFormIds();
+        $user->forms()->sync($formIds);
+        $user->setAssignedFormIds($formIds);
+        $after = $user->assignedFormIds();
+
+        // sync() scrive sulla tabella pivot senza passare dagli hook Auditable.
+        if ($before !== $after) {
+            Auditor::instance()->record('access', 'user.forms_assigned', [
+                'subject_type' => 'user',
+                'subject_id' => $user->id,
+                'subject_label' => $user->auditLabel(),
+                'outcome' => 'ok',
+                'properties' => ['before' => $before, 'after' => $after],
+            ]);
+        }
     }
 
     private function activeSuperAdminCount(): int

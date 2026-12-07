@@ -19,6 +19,7 @@ use Ecf\Middleware\AdminCorsMiddleware;
 use Ecf\Middleware\ApiKeyMiddleware;
 use Ecf\Middleware\AuditMiddleware;
 use Ecf\Middleware\AuthMiddleware;
+use Ecf\Middleware\FormAccessMiddleware;
 use Ecf\Middleware\CorsOriginMiddleware;
 use Ecf\Support\Database;
 use Ecf\Support\Env;
@@ -81,12 +82,12 @@ return (static function () {
     // --- Rotte admin form (JWT live + capability RBAC per rotta) ---
     $app->group('/api/forms', function ($group) {
         $group->get('', [FormController::class, 'index']);
-        $group->post('', [FormController::class, 'store'])->add(new AuthMiddleware('edit_forms'));
+        $group->post('', [FormController::class, 'store'])->add(new AuthMiddleware('create_forms'));
         $group->post('/preview', [FormController::class, 'preview']);
         $group->get('/{id:[0-9]+}', [FormController::class, 'show']);
         $group->put('/{id:[0-9]+}', [FormController::class, 'update'])->add(new AuthMiddleware('edit_forms'));
         $group->delete('/{id:[0-9]+}', [FormController::class, 'destroy'])->add(new AuthMiddleware('delete_forms'));
-        $group->post('/{id:[0-9]+}/duplicate', [FormController::class, 'duplicate'])->add(new AuthMiddleware('edit_forms'));
+        $group->post('/{id:[0-9]+}/duplicate', [FormController::class, 'duplicate'])->add(new AuthMiddleware('create_forms'));
         $group->get('/{id:[0-9]+}/submissions', [SubmissionController::class, 'index']);
         $group->get('/{id:[0-9]+}/submissions/export', [SubmissionController::class, 'export']);
         $group->get('/{id:[0-9]+}/submissions/{sid:[0-9]+}/files/zip', [FileController::class, 'zip']);
@@ -95,7 +96,7 @@ return (static function () {
         $group->post('/{id:[0-9]+}/brevo/test-connection', [BrevoController::class, 'testConnection'])->add(new AuthMiddleware('publish_forms'));
         $group->get('/{id:[0-9]+}/brevo/attributes', [BrevoController::class, 'attributes'])->add(new AuthMiddleware('publish_forms'));
         $group->post('/{id:[0-9]+}/mail/test', [MailController::class, 'test'])->add(new AuthMiddleware('publish_forms'));
-    })->add(new AuthMiddleware())->add(new AdminCorsMiddleware());
+    })->add(new FormAccessMiddleware())->add(new AuthMiddleware())->add(new AdminCorsMiddleware());
 
     // Stato configurazione SMTP globale (per banner informativo nell'admin).
     $app->get('/api/mail/status', [MailController::class, 'status'])

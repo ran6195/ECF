@@ -77,7 +77,7 @@ onMounted(load)
         <h1>Form</h1>
         <p>Gestisci i moduli centralizzati, lo stile, le integrazioni e gli snippet di embed.</p>
       </div>
-      <router-link v-if="can('edit_forms')" class="btn" :to="{ name: 'form-new' }">+ Nuovo form</router-link>
+      <router-link v-if="can('create_forms')" class="btn" :to="{ name: 'form-new' }">+ Nuovo form</router-link>
     </div>
 
     <div v-if="!loading && forms.length" class="toolbar">
@@ -135,7 +135,7 @@ onMounted(load)
           <router-link class="btn small" :to="{ name: 'form-edit', params: { id: form.id } }">
             {{ can('edit_forms') ? 'Modifica' : 'Dettaglio' }}
           </router-link>
-          <button v-if="can('edit_forms')" class="btn small secondary" type="button" @click="duplicate(form)">Duplica</button>
+          <button v-if="can('create_forms')" class="btn small secondary" type="button" @click="duplicate(form)">Duplica</button>
           <button v-if="can('delete_forms')" class="btn small danger" type="button" @click="remove(form)">Elimina</button>
         </div>
       </div>

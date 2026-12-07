@@ -27,7 +27,13 @@ final class FormController
     /** GET /api/forms → lista con conteggio submission. */
     public function index(Request $request, Response7 $response): Response7
     {
+        /** @var \Ecf\Models\User|null $user */
+        $user = $request->getAttribute('user');
+        $allowed = $user?->restrictedFormIds();
+
         $forms = Form::withCount('submissions')
+            // Viewer/Editor con form assegnati vedono solo quelli.
+            ->when($allowed !== null, fn ($q) => $q->whereIn('id', $allowed))
             ->orderByDesc('id')
             ->get()
             ->map(fn (Form $f) => [

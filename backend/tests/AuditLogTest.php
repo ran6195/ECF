@@ -72,6 +72,11 @@ final class AuditLogTest extends TestCase
             $t->timestamps();
         });
 
+        $schema->create('form_user', function (Blueprint $t) {
+            $t->unsignedBigInteger('user_id');
+            $t->unsignedBigInteger('form_id');
+            $t->timestamp('created_at')->nullable();
+        });
         $schema->create('forms', function (Blueprint $t) {
             $t->id();
             $t->string('uuid', 36)->unique();

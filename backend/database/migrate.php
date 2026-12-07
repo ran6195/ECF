@@ -349,6 +349,24 @@ if (!$schema->hasTable('submission_files')) {
     echo "Creata tabella: submission_files\n";
 }
 
+// --- form_user ---
+// Form assegnati a Viewer/Editor: se un utente ha almeno una riga qui vede e
+// gestisce solo quei form e i loro invii; senza righe resta l'accesso completo
+// (retrocompatibile). Ignorata per Admin e Super Admin.
+if (!$schema->hasTable('form_user')) {
+    $schema->create('form_user', function (Blueprint $t) {
+        $t->unsignedBigInteger('user_id');
+        $t->unsignedBigInteger('form_id');
+        $t->timestamp('created_at')->useCurrent();
+
+        $t->primary(['user_id', 'form_id']);
+        $t->index('form_id');
+        $t->foreign('user_id')->references('id')->on('users')->onDelete('cascade');
+        $t->foreign('form_id')->references('id')->on('forms')->onDelete('cascade');
+    });
+    echo "Creata tabella: form_user\n";
+}
+
 // --- brevo_attributes ---
 // Cache per-form degli attributi contatto Brevo (category "normal"), aggiornata
 // ad ogni test di connessione riuscito dalla modale di configurazione admin.

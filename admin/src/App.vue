@@ -108,7 +108,7 @@ function doLogout() {
           <span v-if="!collapsed">Form</span>
         </router-link>
         <router-link
-          v-if="can('edit_forms')"
+          v-if="can('create_forms')"
           :to="{ name: 'form-new' }"
           active-class=""
           exact-active-class=""

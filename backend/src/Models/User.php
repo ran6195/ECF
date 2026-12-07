@@ -7,6 +7,7 @@ namespace Ecf\Models;
 use Ecf\Models\Concerns\Auditable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 
 /**
  * Utente del pannello ECF con gerarchia RBAC a 4 livelli (Opzione A — team interno):
@@ -87,6 +88,68 @@ class User extends Model
     public function parent(): BelongsTo
     {
         return $this->belongsTo(self::class, 'parent_id');
+    }
+
+    /** Form assegnati (tabella form_user): limitano l'accesso dei soli Viewer/Editor. */
+    public function forms(): BelongsToMany
+    {
+        return $this->belongsToMany(Form::class, 'form_user', 'user_id', 'form_id');
+    }
+
+    /** @var list<int>|null cache per richiesta degli ID assegnati */
+    private ?array $assignedFormIdsCache = null;
+
+    /** @return list<int> ID dei form assegnati, ordinati (vuoto = nessuna assegnazione). */
+    public function assignedFormIds(): array
+    {
+        if ($this->assignedFormIdsCache === null) {
+            $ids = $this->relationLoaded('forms')
+                ? $this->getRelation('forms')->pluck('id')->all()
+                : ($this->exists ? $this->forms()->pluck('forms.id')->all() : []);
+            $this->setAssignedFormIds($ids);
+        }
+
+        return $this->assignedFormIdsCache;
+    }
+
+    /** @param iterable<int|string> $ids */
+    public function setAssignedFormIds(iterable $ids): void
+    {
+        $clean = [];
+        foreach ($ids as $id) {
+            $clean[(int) $id] = (int) $id;
+        }
+        ksort($clean);
+        $this->assignedFormIdsCache = array_values($clean);
+    }
+
+    /** Le assegnazioni hanno effetto solo sotto il ruolo Admin. */
+    public function canBeRestrictedToForms(): bool
+    {
+        return !$this->hasAtLeast(self::ROLE_ADMIN);
+    }
+
+    /**
+     * ID dei form a cui l'utente è limitato, oppure null se vede tutti i form
+     * (Admin/Super Admin, o Viewer/Editor senza assegnazioni: retrocompatibile).
+     *
+     * @return list<int>|null
+     */
+    public function restrictedFormIds(): ?array
+    {
+        if (!$this->canBeRestrictedToForms()) {
+            return null;
+        }
+        $ids = $this->assignedFormIds();
+
+        return $ids === [] ? null : $ids;
+    }
+
+    public function canAccessForm(int $formId): bool
+    {
+        $ids = $this->restrictedFormIds();
+
+        return $ids === null || in_array($formId, $ids, true);
     }
 
     public function verifyPassword(string $plain): bool
@@ -265,6 +328,9 @@ class User extends Model
             'view_all_submissions' => $this->canViewAllSubmissions(),
             'delete_submissions' => $this->canDeleteSubmissions(),
             'edit_forms' => $this->canEditForms(),
+            // Un utente limitato a form specifici non crea né duplica form
+            // (il nuovo form non gli sarebbe assegnato).
+            'create_forms' => $this->canEditForms() && $this->restrictedFormIds() === null,
             'publish_forms' => $this->canPublishForms(),
             'delete_forms' => $this->canDeleteForms(),
             'view_secrets' => $this->canViewSecrets(),
@@ -290,6 +356,7 @@ class User extends Model
             'can_view_audit_logs' => $this->canViewAuditLogs(),
             'audit_logs_granted' => $role === self::ROLE_ADMIN && (bool) $this->can_view_audit_logs,
             'parent_id' => $this->parent_id,
+            'form_ids' => $this->canBeRestrictedToForms() ? $this->assignedFormIds() : [],
             'last_login_at' => optional($this->last_login_at)->toDateTimeString(),
             'created_at' => optional($this->created_at)->toDateTimeString(),
         ];

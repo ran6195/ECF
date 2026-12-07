@@ -14,6 +14,23 @@ const loading = ref(true)
 const roleFilter = ref('all')
 const query = ref('')
 
+// Elenco form per l'assegnazione a Viewer/Editor (accesso limitato).
+const allForms = ref([])
+const formQuery = ref('')
+const limitForms = ref(false)
+const canLimitForms = computed(() => form.role === 'viewer' || form.role === 'editor')
+const visibleForms = computed(() => {
+  const q = formQuery.value.trim().toLowerCase().replace(/^#/, '')
+  if (!q) return allForms.value
+  return allForms.value.filter((f) => f.name.toLowerCase().includes(q) || String(f.id) === q)
+})
+function formName(id) {
+  return allForms.value.find((f) => f.id === id)?.name || `Form #${id}`
+}
+function formsTitle(u) {
+  return (u.form_ids || []).map((id) => `#${id} ${formName(id)}`).join('\n')
+}
+
 // Modale creazione / modifica
 const modalOpen = ref(false)
 const saving = ref(false)
@@ -27,6 +44,7 @@ const form = reactive({
   can_view_audit_logs: false,
   send_invite: false,
   password: '',
+  form_ids: [],
 })
 
 const filteredUsers = computed(() => {
@@ -57,6 +75,8 @@ async function load() {
     roleLabels.value = res.data.role_labels || {}
     mailConfigured.value = !!res.data.mail_configured
     canGrantAuditLogs.value = !!res.data.can_grant_audit_logs
+    const formsRes = await api.get('/api/forms')
+    allForms.value = (formsRes.data || []).map((f) => ({ id: f.id, name: f.name, status: f.status }))
   } catch (e) {
     toast.error(e.message || 'Errore nel caricamento degli utenti.')
   } finally {
@@ -76,6 +96,9 @@ function openCreate() {
   form.can_view_audit_logs = false
   form.send_invite = mailConfigured.value
   form.password = ''
+  form.form_ids = []
+  limitForms.value = false
+  formQuery.value = ''
   modalOpen.value = true
 }
 
@@ -89,12 +112,25 @@ function openEdit(u) {
   form.can_view_audit_logs = !!u.audit_logs_granted
   form.send_invite = false
   form.password = ''
+  form.form_ids = [...(u.form_ids || [])]
+  limitForms.value = form.form_ids.length > 0
+  formQuery.value = ''
   modalOpen.value = true
 }
 
+// Viewer/Editor: [] = tutti i form; altrimenti solo quelli selezionati.
+function withFormIds(payload) {
+  if (canLimitForms.value) payload.form_ids = limitForms.value ? [...form.form_ids] : []
+  return payload
+}
+
 async function submitModal() {
-  saving.value = true
   formErrors.value = {}
+  if (canLimitForms.value && limitForms.value && form.form_ids.length === 0) {
+    formErrors.value = { form_ids: ['Seleziona almeno un form, oppure scegli «Tutti i form».'] }
+    return
+  }
+  saving.value = true
   try {
     if (editingId.value) {
       const payload = {
@@ -107,7 +143,7 @@ async function submitModal() {
         payload.can_view_audit_logs = !!form.can_view_audit_logs
       }
       if (form.password) payload.password = form.password
-      const res = await api.put(`/api/users/${editingId.value}`, payload)
+      const res = await api.put(`/api/users/${editingId.value}`, withFormIds(payload))
       toast.success(res.message || 'Utente aggiornato.')
     } else {
       const payload = {
@@ -120,7 +156,7 @@ async function submitModal() {
         payload.can_view_audit_logs = !!form.can_view_audit_logs
       }
       if (!form.send_invite) payload.password = form.password
-      const res = await api.post('/api/users', payload)
+      const res = await api.post('/api/users', withFormIds(payload))
       if (res.data?.warning) {
         toast.warning(res.data.warning)
       } else {
@@ -242,6 +278,13 @@ onMounted(load)
                   >
                     + Log
                   </span>
+                  <span
+                    v-if="u.form_ids?.length && (u.role === 'viewer' || u.role === 'editor')"
+                    class="badge info"
+                    :title="formsTitle(u)"
+                  >
+                    {{ u.form_ids.length === 1 ? '1 form' : `${u.form_ids.length} form` }}
+                  </span>
                 </div>
               </td>
               <td>
@@ -299,6 +342,9 @@ onMounted(load)
           <p class="muted small">Sola lettura su form, snippet e submission (incluso export CSV).</p>
         </div>
       </div>
+      <p class="muted small" style="margin:12px 0 0">
+        Editor e Viewer possono essere limitati a uno o più form: vedono solo quelli e i relativi invii, e non possono creare o duplicare form.
+      </p>
     </div>
 
     <!-- Modale Crea / Modifica Utente -->
@@ -339,6 +385,31 @@ onMounted(load)
             <div class="muted small" style="margin-top:4px;padding-left:22px">
               Di default gli Admin non vedono i log. Attivando questa opzione potranno consultare il Registro attività e assegnare <code>audit:read</code> alle proprie chiavi API/MCP.
             </div>
+          </div>
+
+          <div v-if="canLimitForms" class="form-row audit-grant-box">
+            <div class="field-label" style="margin-bottom:6px">Accesso ai form</div>
+            <label class="flex" style="font-size:13.5px;cursor:pointer">
+              <input type="radio" :value="false" v-model="limitForms" />
+              Tutti i form
+            </label>
+            <label class="flex" style="font-size:13.5px;cursor:pointer;margin-top:4px">
+              <input type="radio" :value="true" v-model="limitForms" />
+              Solo i form selezionati (e i relativi invii)
+            </label>
+            <template v-if="limitForms">
+              <input v-model="formQuery" type="search" placeholder="Cerca per nome o ID..." style="margin-top:8px" />
+              <div class="form-pick">
+                <label v-for="f in visibleForms" :key="f.id" class="flex form-pick-item">
+                  <input type="checkbox" :value="f.id" v-model="form.form_ids" />
+                  <span class="muted small" style="min-width:32px">#{{ f.id }}</span>
+                  <span>{{ f.name }}</span>
+                </label>
+                <p v-if="!visibleForms.length" class="muted small" style="margin:6px 0">Nessun form trovato.</p>
+              </div>
+              <div class="muted small">{{ form.form_ids.length }} selezionati</div>
+            </template>
+            <p v-if="formErrors.form_ids" class="alert error small" style="margin-top:6px">{{ formErrors.form_ids[0] }}</p>
           </div>
 
           <template v-if="!editingId">
@@ -400,6 +471,8 @@ onMounted(load)
 .role-grid p { margin: 6px 0 0; }
 .modal-backdrop { position: fixed; inset: 0; background: rgba(10,16,22,.55); display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 80; }
 .modal { width: 100%; max-width: 520px; margin: 0; box-shadow: var(--ed-shadow-pop); }
+.form-pick { max-height: 200px; overflow: auto; margin: 8px 0 4px; border: 1px solid var(--ed-line); border-radius: var(--ed-r-md); background: var(--ed-surface, #fff); padding: 4px 8px; }
+.form-pick-item { gap: 8px; padding: 4px 0; font-size: 13.5px; cursor: pointer; }
 .audit-grant-box { padding: 10px 12px; border: 1px solid var(--ed-line); border-radius: var(--ed-r-md); background: var(--ed-line-soft); }
 @media (max-width: 900px) {
   .role-grid { grid-template-columns: 1fr 1fr; }

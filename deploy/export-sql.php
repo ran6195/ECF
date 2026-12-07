@@ -42,7 +42,7 @@ $q = static fn (string $s): string => "'" . str_replace("'", "''", $s) . "'";
 
 $dropBlock = $fresh
     ? "\n-- Modalità --fresh: elimina eventuali tabelle esistenti prima di ricrearle.\n"
-        . "DROP TABLE IF EXISTS `audit_logs`, `password_tokens`, `api_idempotency_keys`, `api_keys`, `brevo_attributes`, `submission_files`, `submissions`, `form_fields`, `forms`, `users`;\n"
+        . "DROP TABLE IF EXISTS `audit_logs`, `password_tokens`, `api_idempotency_keys`, `api_keys`, `brevo_attributes`, `form_user`, `submission_files`, `submissions`, `form_fields`, `forms`, `users`;\n"
     : '';
 
 $sql = <<<SQL
@@ -186,6 +186,17 @@ CREATE TABLE IF NOT EXISTS `submission_files` (
   KEY `submission_files_form_created_index` (`form_id`,`created_at`),
   CONSTRAINT `submission_files_submission_id_foreign` FOREIGN KEY (`submission_id`) REFERENCES `submissions` (`id`) ON DELETE CASCADE,
   CONSTRAINT `submission_files_form_id_foreign` FOREIGN KEY (`form_id`) REFERENCES `forms` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --- form_user (form assegnati a Viewer/Editor) ---
+CREATE TABLE IF NOT EXISTS `form_user` (
+  `user_id` BIGINT UNSIGNED NOT NULL,
+  `form_id` BIGINT UNSIGNED NOT NULL,
+  `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`user_id`,`form_id`),
+  KEY `form_user_form_id_index` (`form_id`),
+  CONSTRAINT `form_user_user_id_foreign` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `form_user_form_id_foreign` FOREIGN KEY (`form_id`) REFERENCES `forms` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- --- brevo_attributes ---
