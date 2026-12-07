@@ -9,6 +9,7 @@ const users = ref([])
 const assignableRoles = ref([])
 const roleLabels = ref({})
 const mailConfigured = ref(false)
+const canGrantAuditLogs = ref(false)
 const loading = ref(true)
 const roleFilter = ref('all')
 const query = ref('')
@@ -23,6 +24,7 @@ const form = reactive({
   email: '',
   role: 'viewer',
   is_active: true,
+  can_view_audit_logs: false,
   send_invite: false,
   password: '',
 })
@@ -54,6 +56,7 @@ async function load() {
     assignableRoles.value = res.data.assignable_roles || []
     roleLabels.value = res.data.role_labels || {}
     mailConfigured.value = !!res.data.mail_configured
+    canGrantAuditLogs.value = !!res.data.can_grant_audit_logs
   } catch (e) {
     toast.error(e.message || 'Errore nel caricamento degli utenti.')
   } finally {
@@ -70,6 +73,7 @@ function openCreate() {
     ? 'editor'
     : (assignableRoles.value[0] || 'viewer')
   form.is_active = true
+  form.can_view_audit_logs = false
   form.send_invite = mailConfigured.value
   form.password = ''
   modalOpen.value = true
@@ -82,6 +86,7 @@ function openEdit(u) {
   form.email = u.email
   form.role = u.role
   form.is_active = !!u.is_active
+  form.can_view_audit_logs = !!u.audit_logs_granted
   form.send_invite = false
   form.password = ''
   modalOpen.value = true
@@ -98,6 +103,9 @@ async function submitModal() {
         role: form.role,
         is_active: form.is_active,
       }
+      if (canGrantAuditLogs.value && form.role === 'admin') {
+        payload.can_view_audit_logs = !!form.can_view_audit_logs
+      }
       if (form.password) payload.password = form.password
       const res = await api.put(`/api/users/${editingId.value}`, payload)
       toast.success(res.message || 'Utente aggiornato.')
@@ -107,6 +115,9 @@ async function submitModal() {
         email: form.email,
         role: form.role,
         send_invite: form.send_invite,
+      }
+      if (canGrantAuditLogs.value && form.role === 'admin') {
+        payload.can_view_audit_logs = !!form.can_view_audit_logs
       }
       if (!form.send_invite) payload.password = form.password
       const res = await api.post('/api/users', payload)
@@ -222,7 +233,16 @@ onMounted(load)
                 <div class="muted small">{{ u.email }}</div>
               </td>
               <td>
-                <span class="badge" :class="roleBadgeClass(u.role)">{{ u.role_label }}</span>
+                <div class="flex" style="gap:6px;flex-wrap:wrap">
+                  <span class="badge" :class="roleBadgeClass(u.role)">{{ u.role_label }}</span>
+                  <span
+                    v-if="u.audit_logs_granted"
+                    class="badge draft"
+                    title="Accesso al Registro attività e scope API/MCP audit:read concesso da un Super Admin"
+                  >
+                    + Log
+                  </span>
+                </div>
               </td>
               <td>
                 <span class="badge" :class="u.is_active ? 'active' : 'error'">
@@ -264,11 +284,11 @@ onMounted(load)
       <div class="role-grid">
         <div>
           <span class="badge active">Super Admin</span>
-          <p class="muted small">Accesso completo: tutti i form, submission, utenti di ogni livello e Chiavi API.</p>
+          <p class="muted small">Accesso completo: form, submission, utenti di ogni livello, tutte le Chiavi API/MCP e Registro attività.</p>
         </div>
         <div>
           <span class="badge info">Admin</span>
-          <p class="muted small">Gestisce form, pubblicazione, integrazioni, submission e utenti Editor/Viewer.</p>
+          <p class="muted small">Gestisce form, pubblicazione, integrazioni, submission, utenti Editor/Viewer e le proprie Chiavi API/MCP (log solo se autorizzato).</p>
         </div>
         <div>
           <span class="badge draft">Editor</span>
@@ -309,6 +329,16 @@ onMounted(load)
             <label class="field-label">Email *</label>
             <input v-model="form.email" type="email" placeholder="nome@edysma.com" required />
             <p v-if="formErrors.email" class="alert error small" style="margin-top:6px">{{ formErrors.email[0] }}</p>
+          </div>
+
+          <div v-if="canGrantAuditLogs && form.role === 'admin'" class="form-row audit-grant-box">
+            <label class="flex" style="font-weight:600;font-size:13.5px;cursor:pointer">
+              <input type="checkbox" v-model="form.can_view_audit_logs" />
+              Consenti accesso al Registro attività e allo scope API <code>audit:read</code>
+            </label>
+            <div class="muted small" style="margin-top:4px;padding-left:22px">
+              Di default gli Admin non vedono i log. Attivando questa opzione potranno consultare il Registro attività e assegnare <code>audit:read</code> alle proprie chiavi API/MCP.
+            </div>
           </div>
 
           <template v-if="!editingId">
@@ -370,6 +400,7 @@ onMounted(load)
 .role-grid p { margin: 6px 0 0; }
 .modal-backdrop { position: fixed; inset: 0; background: rgba(10,16,22,.55); display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 80; }
 .modal { width: 100%; max-width: 520px; margin: 0; box-shadow: var(--ed-shadow-pop); }
+.audit-grant-box { padding: 10px 12px; border: 1px solid var(--ed-line); border-radius: var(--ed-r-md); background: var(--ed-line-soft); }
 @media (max-width: 900px) {
   .role-grid { grid-template-columns: 1fr 1fr; }
 }

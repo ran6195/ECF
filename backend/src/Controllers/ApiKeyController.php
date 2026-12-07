@@ -5,34 +5,82 @@ declare(strict_types=1);
 namespace Ecf\Controllers;
 
 use Ecf\Models\ApiKey;
+use Ecf\Models\User;
 use Ecf\Services\Auditor;
 use Ecf\Support\Response;
 use Psr\Http\Message\ResponseInterface as Response7;
 use Psr\Http\Message\ServerRequestInterface as Request;
 
 /**
- * Gestione admin (protetta da JWT) delle chiavi API per /api/v1/*.
+ * Gestione (protetta da JWT) delle chiavi API e MCP per `/api/v1/*` e `/mcp`.
+ *
+ * Regole RBAC:
+ * - `super_admin`: vede, crea (anche intestate ad altri Admin), modifica gli scope
+ *   (es. concede/revoca `audit:read` su una singola chiave) e revoca/elimina qualunque chiave.
+ * - `admin`: vede, crea e revoca/elimina solo le proprie chiavi (`user_id = actor.id`).
+ *   Di default non può assegnare lo scope `audit:read`, a meno che un Super Admin
+ *   gli abbia abilitato `users.can_view_audit_logs`.
  */
 final class ApiKeyController
 {
-    /** GET /api/api-keys → lista chiavi e catalogo degli scope disponibili. */
+    /** GET /api/api-keys → lista chiavi accessibili all'attore e catalogo scope consentiti. */
     public function index(Request $request, Response7 $response): Response7
     {
-        $keys = ApiKey::orderByDesc('id')
+        /** @var User $actor */
+        $actor = $request->getAttribute('user');
+
+        $query = ApiKey::with('owner')->orderByDesc('id');
+        if (!$actor->isSuperAdmin()) {
+            $query->where('user_id', $actor->id);
+        }
+
+        $keys = $query
             ->get()
-            ->map(fn (ApiKey $k) => $this->serialize($k))
+            ->map(fn (ApiKey $k) => $this->serialize($k, $actor))
             ->values();
 
-        return Response::success($response, [
+        $allowedScopeKeys = $actor->assignableApiScopes();
+        $availableScopes = array_intersect_key(ApiKey::SCOPES, array_flip($allowedScopeKeys));
+
+        $payload = [
             'items' => $keys,
-            'available_scopes' => ApiKey::SCOPES,
-            'default_scopes' => ApiKey::DEFAULT_SCOPES,
-        ]);
+            'available_scopes' => $availableScopes,
+            'all_scopes' => ApiKey::SCOPES,
+            'default_scopes' => array_values(array_intersect(ApiKey::DEFAULT_SCOPES, $allowedScopeKeys)),
+            'can_manage_all' => $actor->isSuperAdmin(),
+        ];
+
+        if ($actor->isSuperAdmin()) {
+            $payload['owners'] = User::whereIn('role', [User::ROLE_SUPER_ADMIN, User::ROLE_ADMIN])
+                ->where('is_active', true)
+                ->get()
+                ->sort(function (User $a, User $b): int {
+                    $cmp = $b->roleRank() <=> $a->roleRank();
+                    if ($cmp !== 0) {
+                        return $cmp;
+                    }
+
+                    return strcmp((string) ($a->name ?: $a->email), (string) ($b->name ?: $b->email));
+                })
+                ->values()
+                ->map(static fn (User $u): array => [
+                    'id' => $u->id,
+                    'name' => $u->name,
+                    'email' => $u->email,
+                    'role' => $u->normalizedRole(),
+                    'role_label' => User::ROLE_LABELS[$u->normalizedRole()] ?? $u->normalizedRole(),
+                    'audit_logs_granted' => $u->normalizedRole() === User::ROLE_ADMIN && (bool) $u->can_view_audit_logs,
+                ]);
+        }
+
+        return Response::success($response, $payload);
     }
 
     /** POST /api/api-keys → genera una nuova chiave (il token in chiaro è restituito solo qui). */
     public function store(Request $request, Response7 $response): Response7
     {
+        /** @var User $actor */
+        $actor = $request->getAttribute('user');
         $body = (array) ($request->getParsedBody() ?? []);
         $errors = [];
 
@@ -43,10 +91,33 @@ final class ApiKeyController
             $errors['name'][] = 'Il nome non può superare i 190 caratteri.';
         }
 
-        $rawScopes = array_key_exists('scopes', $body) ? $body['scopes'] : ApiKey::DEFAULT_SCOPES;
-        $scopes = ApiKey::sanitizeScopes($rawScopes);
-        if ($scopes === []) {
-            $errors['scopes'][] = 'Seleziona almeno uno scope valido (' . implode(', ', array_keys(ApiKey::SCOPES)) . ').';
+        $allowedScopes = $actor->assignableApiScopes();
+        $rawScopes = array_key_exists('scopes', $body)
+            ? $body['scopes']
+            : array_values(array_intersect(ApiKey::DEFAULT_SCOPES, $allowedScopes));
+
+        $sanitizedScopes = ApiKey::sanitizeScopes($rawScopes);
+        $forbiddenScopes = array_values(array_diff($sanitizedScopes, $allowedScopes));
+        if ($forbiddenScopes !== []) {
+            $errors['scopes'][] = 'Non disponi dei permessi per assegnare gli scope: ' . implode(', ', $forbiddenScopes) . '.';
+        }
+
+        $scopes = array_values(array_intersect($sanitizedScopes, $allowedScopes));
+        if ($scopes === [] && empty($errors['scopes'])) {
+            $errors['scopes'][] = 'Seleziona almeno uno scope valido (' . implode(', ', $allowedScopes) . ').';
+        }
+
+        // Intestatario della chiave: per gli Admin è sempre sé stesso;
+        // il Super Admin può opzionalmente intestarla a un altro Admin/Super Admin attivo.
+        $ownerId = $actor->id;
+        if ($actor->isSuperAdmin() && isset($body['user_id']) && $body['user_id'] !== '' && $body['user_id'] !== null) {
+            $requestedOwnerId = (int) $body['user_id'];
+            $owner = User::find($requestedOwnerId);
+            if ($owner === null || !$owner->is_active || !$owner->canManageApiKeys()) {
+                $errors['user_id'][] = 'Intestatario non valido: seleziona un Admin o Super Admin attivo.';
+            } else {
+                $ownerId = $owner->id;
+            }
         }
 
         $expiresAt = null;
@@ -73,6 +144,7 @@ final class ApiKeyController
         $generated = ApiKey::generate();
 
         $key = new ApiKey([
+            'user_id' => $ownerId,
             'name' => $name,
             'key_prefix' => $generated['prefix'],
             'key_hash' => $generated['hash'],
@@ -80,16 +152,20 @@ final class ApiKeyController
             'expires_at' => $expiresAt,
         ]);
         $key->save();
+        $key->load('owner');
 
         Auditor::instance()->record('access', 'api_key.created', [
             'subject_type' => 'api_key',
             'subject_id' => $key->id,
             'subject_label' => $key->auditLabel(),
             'outcome' => 'ok',
-            'properties' => ['scopes' => $scopes],
+            'properties' => [
+                'scopes' => $scopes,
+                'owner_user_id' => $ownerId,
+            ],
         ]);
 
-        $data = $this->serialize($key);
+        $data = $this->serialize($key, $actor);
         $data['token'] = $generated['plain'];
 
         return Response::success(
@@ -101,13 +177,101 @@ final class ApiKeyController
     }
 
     /**
+     * PATCH /api/api-keys/{id} → modifica gli scope (e opzionalmente il nome) di una chiave attiva.
+     * Riservato ai Super Admin (es. per concedere o revocare `audit:read` sulla chiave di un Admin
+     * senza dover rigenerare il token).
+     */
+    public function update(Request $request, Response7 $response, array $args): Response7
+    {
+        /** @var User $actor */
+        $actor = $request->getAttribute('user');
+        if (!$actor->isSuperAdmin()) {
+            return Response::error(
+                $response,
+                'Solo un Super Admin può modificare i permessi di una chiave API esistente.',
+                403
+            );
+        }
+
+        $key = ApiKey::with('owner')->find((int) $args['id']);
+        if ($key === null) {
+            return Response::error($response, 'Chiave API non trovata.', 404);
+        }
+
+        if ($key->revoked_at !== null) {
+            return Response::error($response, 'Impossibile modificare una chiave API già revocata.', 422);
+        }
+
+        $body = (array) ($request->getParsedBody() ?? []);
+        $errors = [];
+
+        if (array_key_exists('name', $body)) {
+            $name = trim((string) $body['name']);
+            if ($name === '') {
+                $errors['name'][] = 'Il nome della chiave è obbligatorio.';
+            } elseif (mb_strlen($name) > 190) {
+                $errors['name'][] = 'Il nome non può superare i 190 caratteri.';
+            }
+        }
+
+        $newScopes = null;
+        if (array_key_exists('scopes', $body)) {
+            $rawScopes = $body['scopes'];
+            if (!is_array($rawScopes)) {
+                $errors['scopes'][] = 'Gli scope devono essere un elenco valido.';
+            } else {
+                $knownScopes = array_keys(ApiKey::SCOPES);
+                $unknown = [];
+                foreach ($rawScopes as $item) {
+                    $s = trim((string) $item);
+                    if ($s !== '' && !in_array($s, $knownScopes, true)) {
+                        $unknown[] = $s;
+                    }
+                }
+                if ($unknown !== []) {
+                    $errors['scopes'][] = 'Scope non riconosciuti: ' . implode(', ', $unknown) . '.';
+                } else {
+                    $sanitized = ApiKey::sanitizeScopes($rawScopes);
+                    if ($sanitized === []) {
+                        $errors['scopes'][] = 'Seleziona almeno uno scope valido.';
+                    } else {
+                        $newScopes = $sanitized;
+                    }
+                }
+            }
+        }
+
+        if ($errors !== []) {
+            return Response::validationError($response, $errors);
+        }
+
+        if (array_key_exists('name', $body)) {
+            $key->name = trim((string) $body['name']);
+        }
+        if ($newScopes !== null) {
+            $key->scopes = $newScopes;
+        }
+
+        $key->save();
+        $key->load('owner');
+
+        return Response::success($response, $this->serialize($key, $actor), 'Permessi chiave API aggiornati.');
+    }
+
+    /**
      * DELETE /api/api-keys/{id} → revoca la chiave (o la elimina se già revocata e ?purge=1).
      */
     public function destroy(Request $request, Response7 $response, array $args): Response7
     {
+        /** @var User $actor */
+        $actor = $request->getAttribute('user');
         $key = ApiKey::find((int) $args['id']);
         if ($key === null) {
             return Response::error($response, 'Chiave API non trovata.', 404);
+        }
+
+        if (!$key->canBeManagedBy($actor)) {
+            return Response::error($response, 'Non hai i permessi per gestire questa chiave API.', 403);
         }
 
         $query = $request->getQueryParams();
@@ -137,18 +301,31 @@ final class ApiKeyController
             ]);
         }
 
-        return Response::success($response, $this->serialize($key), 'Chiave API revocata.');
+        $key->load('owner');
+
+        return Response::success($response, $this->serialize($key, $actor), 'Chiave API revocata.');
     }
 
     /** @return array<string, mixed> */
-    private function serialize(ApiKey $key): array
+    private function serialize(ApiKey $key, User $actor): array
     {
+        $owner = $key->owner;
+
         return [
             'id' => $key->id,
+            'user_id' => $key->user_id,
+            'owner' => $owner !== null ? [
+                'id' => $owner->id,
+                'name' => $owner->name,
+                'email' => $owner->email,
+                'role' => $owner->normalizedRole(),
+                'role_label' => User::ROLE_LABELS[$owner->normalizedRole()] ?? $owner->normalizedRole(),
+            ] : null,
             'name' => $key->name,
             'key_prefix' => $key->key_prefix,
             'scopes' => $key->scopes ?? [],
             'active' => $key->isActive(),
+            'can_edit_scopes' => $actor->isSuperAdmin() && $key->revoked_at === null,
             'expires_at' => optional($key->expires_at)->toDateTimeString(),
             'last_used_at' => optional($key->last_used_at)->toDateTimeString(),
             'revoked_at' => optional($key->revoked_at)->toDateTimeString(),

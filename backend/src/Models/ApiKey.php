@@ -6,6 +6,7 @@ namespace Ecf\Models;
 
 use Ecf\Models\Concerns\Auditable;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
  * Chiave API machine-to-machine per /api/v1/* (es. agenti AI e automazioni).
@@ -14,6 +15,7 @@ use Illuminate\Database\Eloquent\Model;
  * per riconoscerlo nella lista admin.
  *
  * @property int $id
+ * @property int|null $user_id
  * @property string $name
  * @property string $key_prefix
  * @property string $key_hash
@@ -46,6 +48,7 @@ class ApiKey extends Model
     protected $dateFormat = 'Y-m-d H:i:s';
 
     protected $fillable = [
+        'user_id',
         'name',
         'key_prefix',
         'key_hash',
@@ -58,11 +61,36 @@ class ApiKey extends Model
     protected $hidden = ['key_hash'];
 
     protected $casts = [
+        'user_id' => 'integer',
         'scopes' => 'array',
         'expires_at' => 'datetime',
         'last_used_at' => 'datetime',
         'revoked_at' => 'datetime',
     ];
+
+    public function owner(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'user_id');
+    }
+
+    public function isOwnedBy(User $user): bool
+    {
+        return $this->user_id !== null
+            && $user->id !== null
+            && (int) $this->user_id === (int) $user->id;
+    }
+
+    /**
+     * Un Super Admin può gestire tutte le chiavi; un Admin solo le proprie.
+     */
+    public function canBeManagedBy(User $actor): bool
+    {
+        if ($actor->isSuperAdmin()) {
+            return true;
+        }
+
+        return $actor->canManageApiKeys() && $this->isOwnedBy($actor);
+    }
 
     /**
      * Genera una nuova coppia (token in chiaro, prefisso visibile, hash SHA-256).

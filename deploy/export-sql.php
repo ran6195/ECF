@@ -61,6 +61,7 @@ CREATE TABLE IF NOT EXISTS `users` (
   `password_hash` VARCHAR(255) NOT NULL,
   `role` ENUM('super_admin','admin','editor','viewer') NOT NULL DEFAULT 'viewer',
   `is_active` TINYINT(1) NOT NULL DEFAULT 1,
+  `can_view_audit_logs` TINYINT(1) NOT NULL DEFAULT 0,
   `parent_id` BIGINT UNSIGNED NULL DEFAULT NULL,
   `token_version` INT UNSIGNED NOT NULL DEFAULT 1,
   `last_login_at` TIMESTAMP NULL DEFAULT NULL,
@@ -178,6 +179,7 @@ CREATE TABLE IF NOT EXISTS `brevo_attributes` (
 -- --- api_keys ---
 CREATE TABLE IF NOT EXISTS `api_keys` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `user_id` BIGINT UNSIGNED NULL DEFAULT NULL,
   `name` VARCHAR(190) NOT NULL,
   `key_prefix` VARCHAR(20) NOT NULL,
   `key_hash` CHAR(64) NOT NULL,
@@ -188,7 +190,9 @@ CREATE TABLE IF NOT EXISTS `api_keys` (
   `created_at` TIMESTAMP NULL DEFAULT NULL,
   `updated_at` TIMESTAMP NULL DEFAULT NULL,
   PRIMARY KEY (`id`),
-  UNIQUE KEY `api_keys_key_hash_unique` (`key_hash`)
+  UNIQUE KEY `api_keys_key_hash_unique` (`key_hash`),
+  KEY `api_keys_user_id_index` (`user_id`),
+  CONSTRAINT `api_keys_user_id_foreign` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- --- api_idempotency_keys ---

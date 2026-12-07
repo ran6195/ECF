@@ -10,7 +10,7 @@ use PHPUnit\Framework\TestCase;
 
 final class UserHierarchyTest extends TestCase
 {
-    private function makeUser(int $id, string $role, bool $active = true): User
+    private function makeUser(int $id, string $role, bool $active = true, bool $canViewAuditLogs = false): User
     {
         $u = new User([
             'email' => "{$role}{$id}@edysma.test",
@@ -18,6 +18,7 @@ final class UserHierarchyTest extends TestCase
             'password_hash' => 'secret-hash',
             'role' => $role,
             'is_active' => $active,
+            'can_view_audit_logs' => $canViewAuditLogs,
             'token_version' => 1,
         ]);
         $u->id = $id;
@@ -66,21 +67,40 @@ final class UserHierarchyTest extends TestCase
 
         // Super Admin: tutto true.
         $this->assertTrue($super->hasCapability('manage_api_keys'));
+        $this->assertTrue($super->hasCapability('manage_all_api_keys'));
         $this->assertTrue($super->hasCapability('view_audit_logs'));
+        $this->assertTrue($super->hasCapability('prune_audit_logs'));
         $this->assertTrue($super->hasCapability('manage_users'));
         $this->assertTrue($super->hasCapability('view_all_submissions'));
         $this->assertTrue($super->hasCapability('publish_forms'));
         $this->assertTrue($super->hasCapability('delete_forms'));
         $this->assertTrue($super->hasCapability('view_secrets'));
+        $this->assertContains('audit:read', $super->assignableApiScopes());
 
-        // Admin: gestisce form, utenti subordinati e vista globale submission, ma NON Chiavi API né Registro attività.
-        $this->assertFalse($admin->hasCapability('manage_api_keys'));
+        // Admin di default: gestisce le proprie Chiavi API (senza audit:read), ma NON vede i log né le chiavi altrui.
+        $this->assertTrue($admin->hasCapability('manage_api_keys'));
+        $this->assertFalse($admin->hasCapability('manage_all_api_keys'));
         $this->assertFalse($admin->hasCapability('view_audit_logs'));
+        $this->assertFalse($admin->hasCapability('prune_audit_logs'));
+        $this->assertNotContains('audit:read', $admin->assignableApiScopes());
+        $this->assertContains('forms:read', $admin->assignableApiScopes());
         $this->assertTrue($admin->hasCapability('manage_users'));
         $this->assertTrue($admin->hasCapability('view_all_submissions'));
         $this->assertTrue($admin->hasCapability('publish_forms'));
         $this->assertTrue($admin->hasCapability('delete_forms'));
         $this->assertTrue($admin->hasCapability('view_secrets'));
+
+        // Admin con delega esplicita Registro attività: vede i log e può assegnare audit:read, ma NON può fare prune.
+        $adminWithLogs = $this->makeUser(20, User::ROLE_ADMIN, true, true);
+        $this->assertTrue($adminWithLogs->hasCapability('view_audit_logs'));
+        $this->assertFalse($adminWithLogs->hasCapability('prune_audit_logs'));
+        $this->assertContains('audit:read', $adminWithLogs->assignableApiScopes());
+
+        // Editor: anche se can_view_audit_logs fosse true sul DB, il ruolo non consente mai log o chiavi API.
+        $editorWithFlag = $this->makeUser(30, User::ROLE_EDITOR, true, true);
+        $this->assertFalse($editorWithFlag->hasCapability('view_audit_logs'));
+        $this->assertFalse($editorWithFlag->hasCapability('manage_api_keys'));
+        $this->assertSame([], $editorWithFlag->assignableApiScopes());
 
         // Editor: modifica form, ma non pubblica, non elimina, non vede segreti, non gestisce utenti/API/submission globali.
         $this->assertTrue($editor->hasCapability('edit_forms'));

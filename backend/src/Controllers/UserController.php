@@ -51,6 +51,7 @@ final class UserController
             'assignable_roles' => $actor->assignableRoles(),
             'role_labels' => User::ROLE_LABELS,
             'mail_configured' => MailerService::isConfigured(),
+            'can_grant_audit_logs' => $actor->isSuperAdmin(),
         ]);
     }
 
@@ -100,6 +101,9 @@ final class UserController
 
         // Se è un invito via email, imposta una password casuale non indovinabile finché l'utente non la sceglie.
         $initialPassword = $sendInvite ? bin2hex(random_bytes(24)) : $password;
+        $canViewAuditLogs = $actor->isSuperAdmin()
+            && $role === User::ROLE_ADMIN
+            && !empty($body['can_view_audit_logs']);
 
         $user = new User([
             'email' => $email,
@@ -107,6 +111,7 @@ final class UserController
             'password_hash' => password_hash($initialPassword, PASSWORD_DEFAULT),
             'role' => $role,
             'is_active' => true,
+            'can_view_audit_logs' => $canViewAuditLogs,
             'parent_id' => $actor->id,
             'token_version' => 1,
         ]);
@@ -206,6 +211,12 @@ final class UserController
         $target->name = $name !== '' ? $name : null;
         $target->role = $role;
         $target->is_active = $isActive;
+        if ($role !== User::ROLE_ADMIN) {
+            // Il flag di delega ha significato solo per il ruolo Admin.
+            $target->can_view_audit_logs = false;
+        } elseif ($actor->isSuperAdmin() && array_key_exists('can_view_audit_logs', $body)) {
+            $target->can_view_audit_logs = (bool) $body['can_view_audit_logs'];
+        }
         if ($newPassword !== '') {
             $target->password_hash = password_hash($newPassword, PASSWORD_DEFAULT);
         }

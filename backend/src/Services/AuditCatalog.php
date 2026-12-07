@@ -140,6 +140,7 @@ final class AuditCatalog
         // --- Rotte Admin Chiavi API ---
         'GET /api/api-keys' => 'Elenco chiavi API',
         'POST /api/api-keys' => 'Generazione chiave API',
+        'PATCH /api/api-keys/{id:[0-9]+}' => 'Modifica permessi chiave API',
         'DELETE /api/api-keys/{id:[0-9]+}' => 'Revoca/eliminazione chiave API',
 
         // --- Rotte Registro Attività ---

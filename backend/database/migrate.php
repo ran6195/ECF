@@ -45,6 +45,7 @@ if (!$schema->hasTable('users')) {
         $t->string('password_hash', 255);
         $t->enum('role', ['super_admin', 'admin', 'editor', 'viewer'])->default('viewer');
         $t->boolean('is_active')->default(true);
+        $t->boolean('can_view_audit_logs')->default(false);
         $t->unsignedBigInteger('parent_id')->nullable();
         $t->unsignedInteger('token_version')->default(1);
         $t->timestamp('last_login_at')->nullable();
@@ -70,6 +71,14 @@ if ($schema->hasTable('users') && !$schema->hasColumn('users', 'role')) {
     // Promuove automaticamente gli account amministratori preesistenti a super_admin.
     Capsule::table('users')->update(['role' => 'super_admin', 'is_active' => 1, 'token_version' => 1]);
     echo "Aggiunte colonne gerarchia utenti a users (account esistenti promossi a super_admin)\n";
+}
+
+// --- users.can_view_audit_logs (delega opzionale Registro attività agli Admin) ---
+if ($schema->hasTable('users') && !$schema->hasColumn('users', 'can_view_audit_logs')) {
+    $schema->table('users', function (Blueprint $t) {
+        $t->boolean('can_view_audit_logs')->default(false)->after('is_active');
+    });
+    echo "Aggiunta colonna: users.can_view_audit_logs\n";
 }
 
 // --- password_tokens ---
@@ -296,6 +305,7 @@ if (!$schema->hasTable('brevo_attributes')) {
 if (!$schema->hasTable('api_keys')) {
     $schema->create('api_keys', function (Blueprint $t) {
         $t->bigIncrements('id');
+        $t->unsignedBigInteger('user_id')->nullable();
         $t->string('name', 190);
         $t->string('key_prefix', 20);
         $t->char('key_hash', 64)->unique();
@@ -304,8 +314,21 @@ if (!$schema->hasTable('api_keys')) {
         $t->timestamp('last_used_at')->nullable();
         $t->timestamp('revoked_at')->nullable();
         $t->timestamps();
+
+        $t->index('user_id', 'api_keys_user_id_index');
+        $t->foreign('user_id')->references('id')->on('users')->onDelete('set null');
     });
     echo "Creata tabella: api_keys\n";
+}
+
+// --- api_keys.user_id (proprietario della chiave per isolamento Admin) ---
+if ($schema->hasTable('api_keys') && !$schema->hasColumn('api_keys', 'user_id')) {
+    $schema->table('api_keys', function (Blueprint $t) {
+        $t->unsignedBigInteger('user_id')->nullable()->after('id');
+        $t->index('user_id', 'api_keys_user_id_index');
+        $t->foreign('user_id')->references('id')->on('users')->onDelete('set null');
+    });
+    echo "Aggiunta colonna: api_keys.user_id\n";
 }
 
 // --- api_idempotency_keys ---

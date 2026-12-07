@@ -18,6 +18,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property string $password_hash
  * @property string $role
  * @property bool $is_active
+ * @property bool $can_view_audit_logs
  * @property int|null $parent_id
  * @property int $token_version
  * @property \Carbon\Carbon|null $last_login_at
@@ -64,6 +65,7 @@ class User extends Model
         'password_hash',
         'role',
         'is_active',
+        'can_view_audit_logs',
         'parent_id',
         'token_version',
         'last_login_at',
@@ -76,6 +78,7 @@ class User extends Model
 
     protected $casts = [
         'is_active' => 'boolean',
+        'can_view_audit_logs' => 'boolean',
         'parent_id' => 'integer',
         'token_version' => 'integer',
         'last_login_at' => 'datetime',
@@ -191,12 +194,47 @@ class User extends Model
 
     public function canManageApiKeys(): bool
     {
+        return $this->hasAtLeast(self::ROLE_ADMIN);
+    }
+
+    /**
+     * Accesso al Registro attività (e allo scope API/MCP `audit:read`):
+     * sempre attivo per Super Admin; per gli Admin è disattivato di default
+     * e può essere concesso esplicitamente da un Super Admin (`can_view_audit_logs`).
+     */
+    public function canViewAuditLogs(): bool
+    {
+        if ($this->isSuperAdmin()) {
+            return true;
+        }
+
+        return $this->normalizedRole() === self::ROLE_ADMIN && (bool) $this->can_view_audit_logs;
+    }
+
+    /** La pulizia distruttiva del Registro attività resta esclusiva dei Super Admin. */
+    public function canPruneAuditLogs(): bool
+    {
         return $this->isSuperAdmin();
     }
 
-    public function canViewAuditLogs(): bool
+    /**
+     * Scope API/MCP che questo utente può assegnare quando genera una nuova chiave.
+     * Garantisce non-escalation: un Admin senza accesso ai log non può auto-assegnarsi `audit:read`.
+     *
+     * @return string[]
+     */
+    public function assignableApiScopes(): array
     {
-        return $this->isSuperAdmin();
+        if (!$this->canManageApiKeys()) {
+            return [];
+        }
+
+        $all = array_keys(ApiKey::SCOPES);
+        if ($this->canViewAuditLogs()) {
+            return $all;
+        }
+
+        return array_values(array_filter($all, static fn (string $s): bool => $s !== 'audit:read'));
     }
 
     public function hasCapability(string $capability): bool
@@ -222,7 +260,9 @@ class User extends Model
             'view_secrets' => $this->canViewSecrets(),
             'manage_users' => $this->canManageUsers(),
             'manage_api_keys' => $this->canManageApiKeys(),
+            'manage_all_api_keys' => $this->isSuperAdmin(),
             'view_audit_logs' => $this->canViewAuditLogs(),
+            'prune_audit_logs' => $this->canPruneAuditLogs(),
         ];
     }
 
@@ -237,6 +277,8 @@ class User extends Model
             'role' => $role,
             'role_label' => self::ROLE_LABELS[$role] ?? $role,
             'is_active' => (bool) $this->is_active,
+            'can_view_audit_logs' => $this->canViewAuditLogs(),
+            'audit_logs_granted' => $role === self::ROLE_ADMIN && (bool) $this->can_view_audit_logs,
             'parent_id' => $this->parent_id,
             'last_login_at' => optional($this->last_login_at)->toDateTimeString(),
             'created_at' => optional($this->created_at)->toDateTimeString(),

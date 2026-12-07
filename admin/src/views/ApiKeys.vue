@@ -7,6 +7,9 @@ const toast = useToast()
 
 const keys = ref([])
 const availableScopes = ref({})
+const allScopes = ref({})
+const owners = ref([])
+const canManageAll = ref(false)
 const loading = ref(true)
 const creating = ref(false)
 const copied = ref('')
@@ -15,6 +18,13 @@ const copied = ref('')
 const name = ref('')
 const selectedScopes = ref(['forms:read', 'forms:write'])
 const expiresInDays = ref('')
+const ownerUserId = ref('')
+
+// Modale modifica permessi chiave (solo Super Admin)
+const editingKey = ref(null)
+const editName = ref('')
+const editScopes = ref([])
+const savingEdit = ref(false)
 
 // Token appena creato (visibile una sola volta)
 const createdKey = ref(null)
@@ -62,6 +72,11 @@ async function load() {
     const res = await api.get('/api/api-keys')
     keys.value = res.data.items || []
     availableScopes.value = res.data.available_scopes || {}
+    allScopes.value = res.data.all_scopes || res.data.available_scopes || {}
+    owners.value = res.data.owners || []
+    canManageAll.value = !!res.data.can_manage_all
+    const allowedKeys = Object.keys(availableScopes.value)
+    selectedScopes.value = selectedScopes.value.filter((s) => allowedKeys.includes(s))
     if (res.data.default_scopes?.length && !selectedScopes.value.length) {
       selectedScopes.value = [...res.data.default_scopes]
     }
@@ -100,11 +115,15 @@ async function createKey() {
     if (expiresInDays.value !== '') {
       payload.expires_in_days = Number(expiresInDays.value)
     }
+    if (canManageAll.value && ownerUserId.value !== '') {
+      payload.user_id = Number(ownerUserId.value)
+    }
 
     const res = await api.post('/api/api-keys', payload)
     createdKey.value = res.data
     name.value = ''
     expiresInDays.value = ''
+    ownerUserId.value = ''
     toast.success('Chiave API creata. Copiala subito: non sarà più mostrabile in seguito.')
     await load()
   } catch (e) {
@@ -137,6 +156,48 @@ async function purgeKey(item) {
     await load()
   } catch (e) {
     toast.error(e.message || 'Impossibile eliminare la chiave.')
+  }
+}
+
+function openEditModal(item) {
+  editingKey.value = item
+  editName.value = item.name || ''
+  editScopes.value = Array.isArray(item.scopes) ? [...item.scopes] : []
+}
+
+function toggleEditScope(scope) {
+  const idx = editScopes.value.indexOf(scope)
+  if (idx >= 0) {
+    editScopes.value.splice(idx, 1)
+  } else {
+    editScopes.value.push(scope)
+  }
+}
+
+async function saveEditScopes() {
+  if (!editingKey.value) return
+  if (!editName.value.trim()) {
+    toast.warning('Inserisci un nome per la chiave API.')
+    return
+  }
+  if (!editScopes.value.length) {
+    toast.warning('Seleziona almeno uno scope.')
+    return
+  }
+
+  savingEdit.value = true
+  try {
+    const res = await api.patch(`/api/api-keys/${editingKey.value.id}`, {
+      name: editName.value.trim(),
+      scopes: [...editScopes.value],
+    })
+    toast.success(res.message || 'Permessi chiave API aggiornati.')
+    editingKey.value = null
+    await load()
+  } catch (e) {
+    toast.error(e.message || 'Impossibile aggiornare i permessi della chiave.')
+  } finally {
+    savingEdit.value = false
   }
 }
 
@@ -173,7 +234,15 @@ onMounted(load)
     <div class="page-head">
       <div>
         <h1>Chiavi API &amp; MCP</h1>
-        <p>Accesso RESTful (<code>/api/v1</code>) e Server MCP (<code>/mcp</code>) per agenti AI e automazioni, con permessi granulari (scope) e revoca immediata.</p>
+        <p v-if="canManageAll">
+          Accesso RESTful (<code>/api/v1</code>) e Server MCP (<code>/mcp</code>) per agenti AI e automazioni. Come Super Admin gestisci tutte le chiavi del team e puoi abilitare lo scope <code>audit:read</code> su singole chiavi.
+        </p>
+        <p v-else>
+          Gestisci le tue chiavi personali per l'accesso RESTful (<code>/api/v1</code>) e Server MCP (<code>/mcp</code>).
+          <template v-if="!availableScopes['audit:read']">
+            Per abilitare lo scope <code>audit:read</code> chiedi a un Super Admin.
+          </template>
+        </p>
       </div>
       <div class="flex wrap">
         <a :href="schemaUrl" target="_blank" rel="noopener" class="btn small secondary">Schema AI</a>
@@ -240,6 +309,16 @@ onMounted(load)
           </div>
         </div>
 
+        <div v-if="canManageAll && owners.length > 1" class="form-row">
+          <label class="field-label" for="key-owner">Intestatario chiave</label>
+          <select id="key-owner" v-model="ownerUserId">
+            <option value="">Il tuo account (predefinito)</option>
+            <option v-for="o in owners" :key="o.id" :value="String(o.id)">
+              {{ o.name ? `${o.name} (${o.email})` : o.email }} — {{ o.role_label }}
+            </option>
+          </select>
+        </div>
+
         <div class="form-row">
           <label class="field-label">Permessi (scope)</label>
           <div class="scope-grid">
@@ -276,7 +355,7 @@ onMounted(load)
     <!-- Lista chiavi esistenti -->
     <div class="card" style="padding:0;overflow:hidden">
       <div style="padding:16px 20px 12px">
-        <h2 style="margin:0; font-size:16px">Chiavi configurate</h2>
+        <h2 style="margin:0; font-size:16px">{{ canManageAll ? 'Chiavi configurate' : 'Le tue chiavi configurate' }}</h2>
       </div>
 
       <div v-if="loading" style="padding:0 20px 18px" class="muted">Caricamento...</div>
@@ -289,6 +368,7 @@ onMounted(load)
           <thead>
             <tr>
               <th>Nome / Prefisso</th>
+              <th v-if="canManageAll">Intestatario</th>
               <th>Scope</th>
               <th>Stato</th>
               <th>Ultimo uso</th>
@@ -302,9 +382,16 @@ onMounted(load)
                 <strong>{{ item.name }}</strong>
                 <div class="muted small"><code>{{ item.key_prefix }}…</code></div>
               </td>
+              <td v-if="canManageAll">
+                <template v-if="item.owner">
+                  <div class="small"><strong>{{ item.owner.name || item.owner.email }}</strong></div>
+                  <div class="muted small">{{ item.owner.role_label }}</div>
+                </template>
+                <span v-else class="muted small">Sistema / Legacy</span>
+              </td>
               <td>
                 <div class="scope-badges">
-                  <span v-for="sc in item.scopes" :key="sc" class="scope-badge">{{ sc }}</span>
+                  <span v-for="sc in item.scopes" :key="sc" class="scope-badge" :class="{ 'is-audit': sc === 'audit:read' }">{{ sc }}</span>
                 </div>
               </td>
               <td>
@@ -312,23 +399,33 @@ onMounted(load)
               </td>
               <td class="small muted">{{ item.last_used_at || 'Mai usata' }}</td>
               <td class="small muted">{{ item.expires_at || '—' }}</td>
-              <td style="text-align:right">
-                <button
-                  v-if="!item.revoked_at"
-                  class="btn small danger"
-                  type="button"
-                  @click="revokeKey(item)"
-                >
-                  Revoca
-                </button>
-                <button
-                  v-else
-                  class="btn small secondary"
-                  type="button"
-                  @click="purgeKey(item)"
-                >
-                  Elimina
-                </button>
+              <td style="text-align:right; white-space:nowrap">
+                <div class="flex" style="justify-content:flex-end; gap:6px">
+                  <button
+                    v-if="item.can_edit_scopes"
+                    class="btn small secondary"
+                    type="button"
+                    @click="openEditModal(item)"
+                  >
+                    Permessi
+                  </button>
+                  <button
+                    v-if="!item.revoked_at"
+                    class="btn small danger"
+                    type="button"
+                    @click="revokeKey(item)"
+                  >
+                    Revoca
+                  </button>
+                  <button
+                    v-else
+                    class="btn small secondary"
+                    type="button"
+                    @click="purgeKey(item)"
+                  >
+                    Elimina
+                  </button>
+                </div>
               </td>
             </tr>
           </tbody>
@@ -370,6 +467,58 @@ onMounted(load)
           </button>
         </div>
         <pre class="snippet mcp-pre">{{ mcpConfigExample }}</pre>
+      </div>
+    </div>
+
+    <!-- Modale modifica scope chiave (solo Super Admin) -->
+    <div v-if="editingKey" class="modal-backdrop" @click.self="editingKey = null">
+      <div class="modal card">
+        <div class="flex between" style="margin-bottom:12px">
+          <div>
+            <h3 style="margin:0">Modifica permessi chiave API</h3>
+            <div class="muted small">
+              <code>{{ editingKey.key_prefix }}…</code>
+              <template v-if="editingKey.owner"> · Intestatario: {{ editingKey.owner.name || editingKey.owner.email }}</template>
+            </div>
+          </div>
+          <button type="button" class="btn small ghost" @click="editingKey = null">✕</button>
+        </div>
+
+        <form @submit.prevent="saveEditScopes">
+          <div class="form-row">
+            <label class="field-label" for="edit-key-name">Nome identificativo</label>
+            <input id="edit-key-name" v-model="editName" type="text" maxlength="190" required />
+          </div>
+
+          <div class="form-row">
+            <label class="field-label">Permessi (scope)</label>
+            <div class="scope-grid">
+              <label
+                v-for="(desc, scope) in allScopes"
+                :key="scope"
+                class="scope-item"
+                :class="{ checked: editScopes.includes(scope) }"
+              >
+                <input
+                  type="checkbox"
+                  :checked="editScopes.includes(scope)"
+                  @change="toggleEditScope(scope)"
+                />
+                <div>
+                  <code>{{ scope }}</code>
+                  <div class="muted small" style="margin-top:2px">{{ desc }}</div>
+                </div>
+              </label>
+            </div>
+          </div>
+
+          <div class="flex" style="justify-content:flex-end; gap:8px; margin-top:14px">
+            <button type="button" class="btn secondary" @click="editingKey = null">Annulla</button>
+            <button type="submit" class="btn" :disabled="savingEdit">
+              {{ savingEdit ? 'Salvataggio...' : 'Salva permessi' }}
+            </button>
+          </div>
+        </form>
       </div>
     </div>
   </div>
@@ -418,10 +567,33 @@ onMounted(load)
   color: var(--ed-ink);
   border: 1px solid var(--ed-line);
 }
+.scope-badge.is-audit {
+  background: var(--ed-brand-soft);
+  border-color: var(--ed-brand);
+  color: var(--ed-brand-ink, var(--ed-ink));
+}
 .mcp-pre {
   margin: 0;
   white-space: pre;
   overflow-x: auto;
   display: block;
+}
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(10, 16, 22, .55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  z-index: 80;
+}
+.modal {
+  width: 100%;
+  max-width: 640px;
+  max-height: 90vh;
+  overflow-y: auto;
+  margin: 0;
+  box-shadow: var(--ed-shadow-pop);
 }
 </style>

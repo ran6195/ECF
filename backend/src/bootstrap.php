@@ -110,19 +110,20 @@ return (static function () {
         $group->delete('/{id:[0-9]+}', [UserController::class, 'destroy']);
     })->add(new AuthMiddleware('manage_users'))->add(new AdminCorsMiddleware());
 
-    // Gestione chiavi API (riservata a super_admin) per l'interfaccia RESTful /api/v1/*.
+    // Gestione chiavi API e MCP (super_admin: tutte le chiavi; admin: solo le proprie).
     $app->group('/api/api-keys', function ($group) {
         $group->get('', [ApiKeyController::class, 'index']);
         $group->post('', [ApiKeyController::class, 'store']);
+        $group->patch('/{id:[0-9]+}', [ApiKeyController::class, 'update']);
         $group->delete('/{id:[0-9]+}', [ApiKeyController::class, 'destroy']);
     })->add(new AuthMiddleware('manage_api_keys'))->add(new AdminCorsMiddleware());
 
-    // Registro attività interno (riservato esclusivamente a super_admin).
+    // Registro attività interno (super_admin + admin esplicitamente autorizzati; prune solo super_admin).
     $app->group('/api/audit-logs', function ($group) {
         $group->get('', [AuditController::class, 'index']);
         $group->get('/latest', [AuditController::class, 'latest']);
         $group->get('/export', [AuditController::class, 'export']);
-        $group->post('/prune', [AuditController::class, 'prune']);
+        $group->post('/prune', [AuditController::class, 'prune'])->add(new AuthMiddleware('prune_audit_logs'));
     })->add(new AuthMiddleware('view_audit_logs'))->add(new AdminCorsMiddleware());
 
     // --- API RESTful v1 (machine-to-machine / agenti AI, protetta da API Key con scope) ---

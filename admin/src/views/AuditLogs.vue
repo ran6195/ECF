@@ -2,9 +2,11 @@
 import { ref, reactive, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { api } from '../api/client'
+import { useAuth } from '../api/auth'
 import { useToast } from '../composables/useToast'
 
 const route = useRoute()
+const { can } = useAuth()
 const toast = useToast()
 
 const items = ref([])
@@ -392,7 +394,7 @@ onUnmounted(() => {
         <button type="button" class="btn secondary" :disabled="loading" @click="load(pagination.page)">
           Aggiorna
         </button>
-        <button type="button" class="btn secondary" :disabled="pruning" @click="pruneOld">
+        <button v-if="can('prune_audit_logs')" type="button" class="btn secondary" :disabled="pruning" @click="pruneOld">
           {{ pruning ? 'Pulizia...' : `Pulisci > ${retentionMonths} mesi` }}
         </button>
         <button type="button" class="btn" @click="exportCsv">
