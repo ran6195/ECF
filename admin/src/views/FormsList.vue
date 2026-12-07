@@ -20,7 +20,8 @@ const filteredForms = computed(() => {
   const q = query.value.trim().toLowerCase()
   return forms.value.filter((f) => {
     if (statusFilter.value !== 'all' && f.status !== statusFilter.value) return false
-    if (q && !f.name.toLowerCase().includes(q) && !f.uuid.toLowerCase().includes(q)) return false
+    // Ricerca anche per ID numerico ("15" o "#15"), utile come riferimento rapido.
+    if (q && !f.name.toLowerCase().includes(q) && !f.uuid.toLowerCase().includes(q) && String(f.id) !== q.replace(/^#/, '')) return false
     return true
   })
 })
@@ -81,7 +82,7 @@ onMounted(load)
 
     <div v-if="!loading && forms.length" class="toolbar">
       <div class="search-box">
-        <input v-model="query" type="search" placeholder="Cerca per nome o UUID..." aria-label="Cerca form" />
+        <input v-model="query" type="search" placeholder="Cerca per nome, ID o UUID..." aria-label="Cerca form" />
       </div>
       <div class="ed-tabs" role="tablist">
         <button type="button" role="tab" :aria-selected="statusFilter === 'all'" @click="statusFilter = 'all'">
@@ -121,7 +122,7 @@ onMounted(load)
             <span class="badge" :class="form.status">{{ statusLabel(form.status) }}</span>
           </div>
           <div class="muted small" style="margin-top:5px">
-            UUID: <code>{{ form.uuid }}</code> · <strong>{{ form.submissions_count }}</strong> submission
+            ID: <code>{{ form.id }}</code> · UUID: <code>{{ form.uuid }}</code> · <strong>{{ form.submissions_count }}</strong> submission
           </div>
         </div>
         <div class="flex wrap" style="gap:6px">

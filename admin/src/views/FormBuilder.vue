@@ -477,6 +477,7 @@ onUnmounted(() => {
           {{ form.name || (isEdit ? 'Modifica form' : 'Nuovo form') }}
         </h1>
         <span class="badge" :class="form.status">{{ statusLabel }}</span>
+        <span v-if="form.id" class="muted small" title="ID del form">ID <code>{{ form.id }}</code></span>
       </div>
 
       <div class="builder-actions">
