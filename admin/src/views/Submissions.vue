@@ -158,6 +158,12 @@ async function bulkRestore() {
   }
 }
 
+// Click sulla riga = apri dettaglio, tranne su checkbox, pulsanti e link.
+function openRow(event, s) {
+  if (event.target.closest('button, input, a, label')) return
+  detail.value = s
+}
+
 function cell(payload, key, type) {
   const v = payload?.[key]
   // Campo file: in lista basta il conteggio, i file si vedono nel dettaglio.
@@ -350,11 +356,17 @@ onMounted(() => load(1))
               <th v-if="autoresponderEnabled">Conferma</th>
               <th>Data</th>
               <th v-if="trashView">Archiviata</th>
-              <th></th>
+              <th class="sticky-actions"></th>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="s in items" :key="s.id" :class="{ 'is-new': !trashView && live.recentIds.has(s.id) }">
+            <tr
+              v-for="s in items"
+              :key="s.id"
+              class="row-link"
+              :class="{ 'is-new': !trashView && live.recentIds.has(s.id) }"
+              @click="openRow($event, s)"
+            >
               <td v-if="canDelete">
                 <input
                   type="checkbox"
@@ -367,7 +379,7 @@ onMounted(() => load(1))
                 <code>{{ s.id }}</code>
                 <span v-if="s.is_imported" class="badge disabled" style="margin-left:6px" title="Record storico importato da CSV/JSON">Importato</span>
               </td>
-              <td v-for="f in fields" :key="f.key">{{ cell(s.payload, f.key, f.type) }}</td>
+              <td v-for="f in fields" :key="f.key" class="cell-clip" :title="cell(s.payload, f.key, f.type)">{{ cell(s.payload, f.key, f.type) }}</td>
               <td v-if="brevoEnabled">
                 <span v-if="s.brevo_synced_at" class="badge active" title="Sincronizzato">Sincronizzato</span>
                 <span v-else-if="s.brevo_sync_error" class="badge error" :title="s.brevo_sync_error">Errore</span>
@@ -388,7 +400,7 @@ onMounted(() => load(1))
                 <div>{{ s.deleted_at }}</div>
                 <div v-if="s.deleted_by_label" style="font-size:11px">da {{ s.deleted_by_label }}</div>
               </td>
-              <td style="white-space:nowrap; text-align:right">
+              <td class="sticky-actions" style="white-space:nowrap; text-align:right">
                 <div class="flex" style="justify-content:flex-end; gap:4px">
                   <button class="btn small ghost icon-btn" type="button" title="Dettaglio" aria-label="Dettaglio" @click="detail = s">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -519,6 +531,14 @@ onMounted(() => load(1))
 
 <style scoped>
 .table-wrap { overflow-x: auto; }
+/* Form con molti campi: testi lunghi accorciati (valore intero nel tooltip e nel
+   dettaglio) e colonna azioni sempre visibile a destra durante lo scroll. */
+.cell-clip { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sticky-actions { position: sticky; right: 0; z-index: 1; background: var(--ed-surface, #fff); box-shadow: -8px 0 8px -8px rgba(0, 0, 0, .18); }
+thead .sticky-actions { z-index: 2; background: var(--ed-line-soft); }
+tr.row-link { cursor: pointer; }
+tbody tr:hover td.sticky-actions { background: var(--ed-bg); }
+tr.is-new td.sticky-actions { background: var(--ed-brand-soft); }
 .origin-bar { margin-bottom: 12px; display: flex; align-items: center; }
 .pager {
   display: flex;
