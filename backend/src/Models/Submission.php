@@ -6,6 +6,7 @@ namespace Ecf\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 /**
  * @property int $id
@@ -21,12 +22,17 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property \Illuminate\Support\Carbon|null $autoresponder_sent_at
  * @property string|null $autoresponder_error
  * @property bool $is_imported
+ * @property \Illuminate\Support\Carbon|null $created_at
+ * @property \Illuminate\Support\Carbon|null $deleted_at
+ * @property int|null $deleted_by
  */
 class Submission extends Model
 {
+    use SoftDeletes;
+
     protected $table = 'submissions';
 
-    // Solo created_at (vedi migrazione): niente updated_at.
+    // Solo created_at (+ deleted_at gestito da SoftDeletes): niente updated_at.
     public const UPDATED_AT = null;
 
     protected $fillable = [
@@ -36,6 +42,7 @@ class Submission extends Model
         'ip',
         'user_agent',
         'is_imported',
+        'deleted_by',
     ];
 
     protected $casts = [
@@ -44,10 +51,17 @@ class Submission extends Model
         'notify_sent_at' => 'datetime',
         'autoresponder_sent_at' => 'datetime',
         'is_imported' => 'boolean',
+        'deleted_at' => 'datetime',
+        'deleted_by' => 'integer',
     ];
 
     public function form(): BelongsTo
     {
         return $this->belongsTo(Form::class);
+    }
+
+    public function deletedByUser(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'deleted_by');
     }
 }

@@ -72,6 +72,7 @@ final class UserHierarchyTest extends TestCase
         $this->assertTrue($super->hasCapability('prune_audit_logs'));
         $this->assertTrue($super->hasCapability('manage_users'));
         $this->assertTrue($super->hasCapability('view_all_submissions'));
+        $this->assertTrue($super->hasCapability('delete_submissions'));
         $this->assertTrue($super->hasCapability('publish_forms'));
         $this->assertTrue($super->hasCapability('delete_forms'));
         $this->assertTrue($super->hasCapability('view_secrets'));
@@ -86,6 +87,7 @@ final class UserHierarchyTest extends TestCase
         $this->assertContains('forms:read', $admin->assignableApiScopes());
         $this->assertTrue($admin->hasCapability('manage_users'));
         $this->assertTrue($admin->hasCapability('view_all_submissions'));
+        $this->assertFalse($admin->hasCapability('delete_submissions'));
         $this->assertTrue($admin->hasCapability('publish_forms'));
         $this->assertTrue($admin->hasCapability('delete_forms'));
         $this->assertTrue($admin->hasCapability('view_secrets'));
@@ -111,6 +113,7 @@ final class UserHierarchyTest extends TestCase
         $this->assertFalse($editor->hasCapability('manage_users'));
         $this->assertFalse($editor->hasCapability('manage_api_keys'));
         $this->assertFalse($editor->hasCapability('view_audit_logs'));
+        $this->assertFalse($editor->hasCapability('delete_submissions'));
 
         // Viewer: sola lettura su form e submission.
         $this->assertTrue($viewer->hasCapability('view_forms'));

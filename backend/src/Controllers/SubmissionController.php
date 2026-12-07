@@ -6,6 +6,8 @@ namespace Ecf\Controllers;
 
 use Ecf\Models\Form;
 use Ecf\Models\Submission;
+use Ecf\Models\User;
+use Ecf\Services\Auditor;
 use Ecf\Services\SubmissionImportService;
 use Ecf\Support\Response;
 use Illuminate\Database\Eloquent\Builder;
@@ -75,13 +77,25 @@ final class SubmissionController
         $query = $request->getQueryParams();
         $page = max(1, (int) ($query['page'] ?? 1));
         $perPage = min(100, max(1, (int) ($query['per_page'] ?? 25)));
+        $canManageTrash = $this->canManageTrash($request);
+        $trashedMode = $this->resolveTrashedMode($query, $canManageTrash);
 
-        $builder = $this->filteredGlobalQuery($query);
+        $builder = $this->filteredGlobalQuery($query, $trashedMode);
         $total = (clone $builder)->count();
 
-        $items = $builder
-            ->with('form:id,uuid,name,status,brevo_enabled,notify_enabled,autoresponder_enabled')
-            ->orderByDesc('id')
+        $relations = ['form:id,uuid,name,status,brevo_enabled,notify_enabled,autoresponder_enabled'];
+        if ($trashedMode !== 'active') {
+            $relations[] = 'deletedByUser:id,name,email';
+        }
+
+        $itemsQuery = $builder->with($relations);
+        if ($trashedMode === 'only') {
+            $itemsQuery->orderByDesc('deleted_at')->orderByDesc('id');
+        } else {
+            $itemsQuery->orderByDesc('id');
+        }
+
+        $items = $itemsQuery
             ->forPage($page, $perPage)
             ->get()
             ->map(fn (Submission $s) => $this->serializeWithForm($s))
@@ -93,7 +107,7 @@ final class SubmissionController
             ->map(fn (Form $f) => ['id' => $f->id, 'name' => $f->name, 'status' => $f->status])
             ->values();
 
-        return Response::success($response, [
+        $payload = [
             'items' => $items,
             'pagination' => [
                 'page' => $page,
@@ -102,7 +116,14 @@ final class SubmissionController
                 'last_page' => (int) ceil($total / $perPage) ?: 1,
             ],
             'forms' => $forms,
-        ]);
+        ];
+
+        if ($canManageTrash) {
+            $payload['trashed_count'] = Submission::onlyTrashed()->count();
+            $payload['active_count'] = Submission::count();
+        }
+
+        return Response::success($response, $payload);
     }
 
     /**
@@ -112,7 +133,8 @@ final class SubmissionController
     public function exportAll(Request $request, Response7 $response): Response7
     {
         $query = $request->getQueryParams();
-        $baseBuilder = $this->filteredGlobalQuery($query);
+        $trashedMode = $this->resolveTrashedMode($query, $this->canManageTrash($request));
+        $baseBuilder = $this->filteredGlobalQuery($query, $trashedMode);
 
         // 1) Raccoglie l'unione ordinata delle chiavi payload: prima i campi definiti sui form
         //    coinvolti (nel loro sort_order), poi eventuali chiavi extra storiche importate.
@@ -145,19 +167,25 @@ final class SubmissionController
             }
         });
 
+        $includeTrashedCol = $trashedMode !== 'active';
+        $trailingHeaders = [
+            'source_url',
+            'ip',
+            'brevo_synced_at',
+            'brevo_sync_error',
+            'notify_sent_at',
+            'notify_error',
+            'autoresponder_sent_at',
+            'autoresponder_error',
+        ];
+        if ($includeTrashedCol) {
+            $trailingHeaders[] = 'archiviata_il';
+        }
+
         $headers = array_merge(
             ['id', 'form_id', 'form_name', 'origine_dati', 'created_at'],
             $payloadKeys,
-            [
-                'source_url',
-                'ip',
-                'brevo_synced_at',
-                'brevo_sync_error',
-                'notify_sent_at',
-                'notify_error',
-                'autoresponder_sent_at',
-                'autoresponder_error',
-            ]
+            $trailingHeaders
         );
 
         $stream = fopen('php://temp', 'r+');
@@ -170,7 +198,7 @@ final class SubmissionController
             ->orderByDesc('created_at')
             ->orderByDesc('id');
 
-        $builder->chunk(200, function ($chunk) use ($stream, $payloadKeys) {
+        $builder->chunk(200, function ($chunk) use ($stream, $payloadKeys, $includeTrashedCol) {
             foreach ($chunk as $s) {
                 $payload = is_array($s->payload) ? $s->payload : [];
                 $row = [
@@ -194,6 +222,9 @@ final class SubmissionController
                     optional($s->autoresponder_sent_at)->toDateTimeString() ?? '',
                     $s->autoresponder_error ?? ''
                 );
+                if ($includeTrashedCol) {
+                    $row[] = optional($s->deleted_at)->toDateTimeString() ?? '';
+                }
                 fputcsv($stream, $row);
             }
         });
@@ -202,7 +233,8 @@ final class SubmissionController
         $csv = stream_get_contents($stream);
         fclose($stream);
 
-        $filename = 'submissions-tutte-' . date('Y-m-d') . '.csv';
+        $prefix = $trashedMode === 'only' ? 'submissions-archiviate-' : 'submissions-tutte-';
+        $filename = $prefix . date('Y-m-d') . '.csv';
         $response->getBody()->write((string) $csv);
 
         return $response
@@ -211,7 +243,7 @@ final class SubmissionController
             ->withStatus(200);
     }
 
-    /** GET /api/forms/{id}/submissions?page=&per_page=&origin= → lista paginata. */
+    /** GET /api/forms/{id}/submissions?page=&per_page=&origin=&trashed= → lista paginata. */
     public function index(Request $request, Response7 $response, array $args): Response7
     {
         $form = Form::find((int) $args['id']);
@@ -223,12 +255,20 @@ final class SubmissionController
         $page = max(1, (int) ($query['page'] ?? 1));
         $perPage = min(100, max(1, (int) ($query['per_page'] ?? 20)));
         $origin = trim((string) ($query['origin'] ?? ''));
+        $canManageTrash = $this->canManageTrash($request);
+        $trashedMode = $this->resolveTrashedMode($query, $canManageTrash);
 
         $allCount = $form->submissions()->count();
         $importedCount = $form->submissions()->where('is_imported', true)->count();
         $liveCount = max(0, $allCount - $importedCount);
 
         $builder = $form->submissions();
+        if ($trashedMode === 'only') {
+            $builder->onlyTrashed();
+        } elseif ($trashedMode === 'with') {
+            $builder->withTrashed();
+        }
+
         if ($origin === 'live') {
             $builder->where('is_imported', false);
         } elseif ($origin === 'imported') {
@@ -236,12 +276,28 @@ final class SubmissionController
         }
 
         $total = (clone $builder)->count();
+        if ($trashedMode !== 'active') {
+            $builder->with('deletedByUser:id,name,email');
+        }
+        if ($trashedMode === 'only') {
+            $builder->orderByDesc('deleted_at')->orderByDesc('id');
+        } else {
+            $builder->orderByDesc('created_at')->orderByDesc('id');
+        }
+
         $items = $builder
-            ->orderByDesc('created_at')
-            ->orderByDesc('id')
             ->forPage($page, $perPage)
             ->get()
             ->map(fn (Submission $s) => $this->serialize($s));
+
+        $counts = [
+            'all' => $allCount,
+            'live' => $liveCount,
+            'imported' => $importedCount,
+        ];
+        if ($canManageTrash) {
+            $counts['trashed'] = $form->submissions()->onlyTrashed()->count();
+        }
 
         return Response::success($response, [
             'items' => $items,
@@ -251,11 +307,7 @@ final class SubmissionController
                 'total' => $total,
                 'last_page' => (int) ceil($total / $perPage) ?: 1,
             ],
-            'counts' => [
-                'all' => $allCount,
-                'live' => $liveCount,
-                'imported' => $importedCount,
-            ],
+            'counts' => $counts,
             // Le chiavi dei campi: utile all'admin per costruire le colonne e la mappatura import.
             'form_name' => $form->name,
             'fields' => $form->fields->map(fn ($f) => ['key' => $f->key, 'label' => $f->label, 'type' => $f->type])->values(),
@@ -266,7 +318,7 @@ final class SubmissionController
         ]);
     }
 
-    /** GET /api/forms/{id}/submissions/export?origin= → CSV piatto (campi form + eventuali colonne extra storiche). */
+    /** GET /api/forms/{id}/submissions/export?origin=&trashed= → CSV piatto (campi form + eventuali colonne extra storiche). */
     public function export(Request $request, Response7 $response, array $args): Response7
     {
         $form = Form::with('fields')->find((int) $args['id']);
@@ -276,8 +328,14 @@ final class SubmissionController
 
         $query = $request->getQueryParams();
         $origin = trim((string) ($query['origin'] ?? ''));
+        $trashedMode = $this->resolveTrashedMode($query, $this->canManageTrash($request));
 
         $baseBuilder = $form->submissions();
+        if ($trashedMode === 'only') {
+            $baseBuilder->onlyTrashed();
+        } elseif ($trashedMode === 'with') {
+            $baseBuilder->withTrashed();
+        }
         if ($origin === 'live') {
             $baseBuilder->where('is_imported', false);
         } elseif ($origin === 'imported') {
@@ -301,7 +359,12 @@ final class SubmissionController
             }
         });
 
-        $headers = array_merge(['id', 'origine_dati', 'created_at'], $fieldKeys, ['source_url', 'ip']);
+        $includeTrashedCol = $trashedMode !== 'active';
+        $trailing = ['source_url', 'ip'];
+        if ($includeTrashedCol) {
+            $trailing[] = 'archiviata_il';
+        }
+        $headers = array_merge(['id', 'origine_dati', 'created_at'], $fieldKeys, $trailing);
 
         $stream = fopen('php://temp', 'r+');
         fwrite($stream, "\xEF\xBB\xBF");
@@ -310,7 +373,7 @@ final class SubmissionController
         (clone $baseBuilder)
             ->orderByDesc('created_at')
             ->orderByDesc('id')
-            ->chunk(200, function ($chunk) use ($stream, $fieldKeys) {
+            ->chunk(200, function ($chunk) use ($stream, $fieldKeys, $includeTrashedCol) {
                 foreach ($chunk as $s) {
                     $payload = is_array($s->payload) ? $s->payload : [];
                     $row = [$s->id, $s->is_imported ? 'Importato' : 'Nuovo (ECF)', optional($s->created_at)->toDateTimeString()];
@@ -319,6 +382,9 @@ final class SubmissionController
                     }
                     $row[] = $s->source_url ?? '';
                     $row[] = $s->ip ?? '';
+                    if ($includeTrashedCol) {
+                        $row[] = optional($s->deleted_at)->toDateTimeString() ?? '';
+                    }
                     fputcsv($stream, $row);
                 }
             });
@@ -327,7 +393,8 @@ final class SubmissionController
         $csv = stream_get_contents($stream);
         fclose($stream);
 
-        $filename = 'submissions-' . preg_replace('/[^a-z0-9]+/i', '-', $form->name) . '.csv';
+        $suffix = $trashedMode === 'only' ? '-archiviate' : '';
+        $filename = 'submissions-' . preg_replace('/[^a-z0-9]+/i', '-', $form->name) . $suffix . '.csv';
         $response->getBody()->write($csv);
 
         return $response
@@ -394,13 +461,220 @@ final class SubmissionController
     }
 
     /**
+     * DELETE /api/submissions/{id} → archivia (soft-delete) una singola submission.
+     * Riservato esclusivamente ai Super Admin (capability: delete_submissions).
+     * Il record resta nel DB per consultazione/export delle prove o ripristino.
+     */
+    public function destroy(Request $request, Response7 $response, array $args): Response7
+    {
+        /** @var User|null $actor */
+        $actor = $request->getAttribute('user');
+        $submission = Submission::find((int) $args['id']);
+        if ($submission === null) {
+            return Response::error($response, 'Submission non trovata.', 404);
+        }
+
+        $submission->deleted_by = $actor?->id;
+        $submission->save();
+        $submission->delete();
+
+        Auditor::instance()->record('action', 'submission.archived', [
+            'form_id' => $submission->form_id,
+            'subject_type' => 'submission',
+            'subject_id' => $submission->id,
+            'subject_label' => "Submission #{$submission->id}",
+            'outcome' => 'ok',
+        ]);
+
+        return Response::success(
+            $response,
+            [
+                'id' => $submission->id,
+                'deleted_at' => optional($submission->deleted_at)->toDateTimeString(),
+            ],
+            'Submission archiviata nel cestino (conservata per consultazione o ripristino).'
+        );
+    }
+
+    /**
+     * POST /api/submissions/{id}/restore → ripristina una submission archiviata.
+     * Riservato esclusivamente ai Super Admin (capability: delete_submissions).
+     */
+    public function restore(Request $request, Response7 $response, array $args): Response7
+    {
+        $submission = Submission::onlyTrashed()->find((int) $args['id']);
+        if ($submission === null) {
+            return Response::error($response, 'Submission archiviata non trovata.', 404);
+        }
+
+        $submission->deleted_by = null;
+        $submission->restore();
+
+        Auditor::instance()->record('action', 'submission.restored', [
+            'form_id' => $submission->form_id,
+            'subject_type' => 'submission',
+            'subject_id' => $submission->id,
+            'subject_label' => "Submission #{$submission->id}",
+            'outcome' => 'ok',
+        ]);
+
+        return Response::success(
+            $response,
+            ['id' => $submission->id],
+            'Submission ripristinata nella vista principale.'
+        );
+    }
+
+    /**
+     * POST /api/submissions/bulk-delete → archivia (soft-delete) più submission in una sola operazione.
+     */
+    public function bulkDelete(Request $request, Response7 $response): Response7
+    {
+        /** @var User|null $actor */
+        $actor = $request->getAttribute('user');
+        $ids = $this->extractIds((array) ($request->getParsedBody() ?? []));
+        if ($ids === []) {
+            return Response::validationError($response, ['ids' => ['Seleziona almeno una submission da archiviare.']]);
+        }
+
+        $rows = Submission::whereIn('id', $ids)->get();
+        $archivedIds = [];
+        $formIds = [];
+        foreach ($rows as $s) {
+            $s->deleted_by = $actor?->id;
+            $s->save();
+            $s->delete();
+            $archivedIds[] = (int) $s->id;
+            $formIds[(int) $s->form_id] = true;
+        }
+
+        if ($archivedIds !== []) {
+            Auditor::instance()->record('action', 'submission.archived', [
+                'form_id' => count($formIds) === 1 ? (int) array_key_first($formIds) : null,
+                'subject_type' => 'submission',
+                'outcome' => 'ok',
+                'properties' => [
+                    'count' => count($archivedIds),
+                    'ids' => $archivedIds,
+                ],
+            ]);
+        }
+
+        $count = count($archivedIds);
+
+        return Response::success(
+            $response,
+            ['archived' => $count, 'ids' => $archivedIds],
+            $count === 1
+                ? '1 submission archiviata nel cestino.'
+                : "{$count} submission archiviate nel cestino."
+        );
+    }
+
+    /**
+     * POST /api/submissions/bulk-restore → ripristina più submission archiviate.
+     */
+    public function bulkRestore(Request $request, Response7 $response): Response7
+    {
+        $ids = $this->extractIds((array) ($request->getParsedBody() ?? []));
+        if ($ids === []) {
+            return Response::validationError($response, ['ids' => ['Seleziona almeno una submission da ripristinare.']]);
+        }
+
+        $rows = Submission::onlyTrashed()->whereIn('id', $ids)->get();
+        $restoredIds = [];
+        $formIds = [];
+        foreach ($rows as $s) {
+            $s->deleted_by = null;
+            $s->restore();
+            $restoredIds[] = (int) $s->id;
+            $formIds[(int) $s->form_id] = true;
+        }
+
+        if ($restoredIds !== []) {
+            Auditor::instance()->record('action', 'submission.restored', [
+                'form_id' => count($formIds) === 1 ? (int) array_key_first($formIds) : null,
+                'subject_type' => 'submission',
+                'outcome' => 'ok',
+                'properties' => [
+                    'count' => count($restoredIds),
+                    'ids' => $restoredIds,
+                ],
+            ]);
+        }
+
+        $count = count($restoredIds);
+
+        return Response::success(
+            $response,
+            ['restored' => $count, 'ids' => $restoredIds],
+            $count === 1
+                ? '1 submission ripristinata.'
+                : "{$count} submission ripristinate."
+        );
+    }
+
+    private function canManageTrash(Request $request): bool
+    {
+        $actor = $request->getAttribute('user');
+
+        return $actor instanceof User && $actor->canDeleteSubmissions();
+    }
+
+    /**
+     * Ritorna 'active' | 'only' | 'with'. Per i ruoli non Super Admin forza sempre 'active'.
+     *
+     * @param array<string, mixed> $query
+     */
+    private function resolveTrashedMode(array $query, bool $canManageTrash): string
+    {
+        if (!$canManageTrash) {
+            return 'active';
+        }
+
+        $mode = trim((string) ($query['trashed'] ?? 'active'));
+
+        return in_array($mode, ['only', 'with'], true) ? $mode : 'active';
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     * @return int[]
+     */
+    private function extractIds(array $body): array
+    {
+        $raw = $body['ids'] ?? null;
+        if (!is_array($raw)) {
+            return [];
+        }
+
+        $ids = [];
+        foreach ($raw as $item) {
+            $id = (int) $item;
+            if ($id > 0) {
+                $ids[$id] = $id;
+            }
+            if (count($ids) >= 200) {
+                break;
+            }
+        }
+
+        return array_values($ids);
+    }
+
+    /**
      * Costruisce la query filtrata per la vista globale delle submission.
      *
      * @param array<string, mixed> $query
      */
-    private function filteredGlobalQuery(array $query): Builder
+    private function filteredGlobalQuery(array $query, string $trashedMode = 'active'): Builder
     {
         $builder = Submission::query();
+        if ($trashedMode === 'only') {
+            $builder->onlyTrashed();
+        } elseif ($trashedMode === 'with') {
+            $builder->withTrashed();
+        }
 
         if (isset($query['form_id']) && ctype_digit((string) $query['form_id']) && (int) $query['form_id'] > 0) {
             $builder->where('form_id', (int) $query['form_id']);
@@ -467,6 +741,10 @@ final class SubmissionController
             'autoresponder_error' => $s->autoresponder_error,
             'is_imported' => (bool) $s->is_imported,
             'created_at' => optional($s->created_at)->toDateTimeString(),
+            'deleted_at' => optional($s->deleted_at)->toDateTimeString(),
+            'deleted_by_label' => $s->deleted_at !== null && $s->relationLoaded('deletedByUser') && $s->deletedByUser !== null
+                ? ($s->deletedByUser->name ?: $s->deletedByUser->email)
+                : null,
         ];
     }
 

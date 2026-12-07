@@ -80,6 +80,8 @@ final class AuditCatalog
         'form.unpublished' => 'Cambio stato form (bozza/disabilitato)',
         'form.duplicated' => 'Duplicazione form',
         'submissions.imported' => 'Importazione storica submission',
+        'submission.archived' => 'Archiviazione submission (cestino)',
+        'submission.restored' => 'Ripristino submission dal cestino',
 
         // --- Modifiche modelli (category: change) ---
         'form.created' => 'Creazione form',
@@ -129,6 +131,10 @@ final class AuditCatalog
         'GET /api/submissions' => 'Consultazione tutte le submission',
         'GET /api/submissions/latest' => 'Polling live submission',
         'GET /api/submissions/export' => 'Export CSV di tutte le submission',
+        'DELETE /api/submissions/{id:[0-9]+}' => 'Archiviazione submission (cestino)',
+        'POST /api/submissions/{id:[0-9]+}/restore' => 'Ripristino submission dal cestino',
+        'POST /api/submissions/bulk-delete' => 'Archiviazione multipla submission',
+        'POST /api/submissions/bulk-restore' => 'Ripristino multiplo submission',
 
         // --- Rotte Admin Utenti ---
         'GET /api/users' => 'Elenco utenti',

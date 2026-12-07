@@ -113,6 +113,8 @@ final class McpServerTest extends TestCase
             $t->string('autoresponder_error', 500)->nullable();
             $t->boolean('is_imported')->default(false);
             $t->timestamp('created_at')->nullable();
+            $t->timestamp('deleted_at')->nullable();
+            $t->unsignedBigInteger('deleted_by')->nullable();
         });
 
         $schema->create('brevo_attributes', function (Blueprint $t) {

@@ -218,6 +218,15 @@ class User extends Model
     }
 
     /**
+     * Archiviazione (soft-delete) e ripristino delle submission di test:
+     * riservato esclusivamente ai Super Admin.
+     */
+    public function canDeleteSubmissions(): bool
+    {
+        return $this->isSuperAdmin();
+    }
+
+    /**
      * Scope API/MCP che questo utente può assegnare quando genera una nuova chiave.
      * Garantisce non-escalation: un Admin senza accesso ai log non può auto-assegnarsi `audit:read`.
      *
@@ -254,6 +263,7 @@ class User extends Model
             'view_forms' => true,
             'view_submissions' => true,
             'view_all_submissions' => $this->canViewAllSubmissions(),
+            'delete_submissions' => $this->canDeleteSubmissions(),
             'edit_forms' => $this->canEditForms(),
             'publish_forms' => $this->canPublishForms(),
             'delete_forms' => $this->canDeleteForms(),

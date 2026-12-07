@@ -246,9 +246,13 @@ if (!$schema->hasTable('submissions')) {
         $t->string('autoresponder_error', 500)->nullable();
         $t->boolean('is_imported')->default(false);
         $t->timestamp('created_at')->useCurrent();
+        $t->timestamp('deleted_at')->nullable();
+        $t->unsignedBigInteger('deleted_by')->nullable();
 
         $t->index(['form_id', 'is_imported'], 'submissions_form_imported_index');
+        $t->index(['form_id', 'deleted_at'], 'submissions_form_deleted_index');
         $t->foreign('form_id')->references('id')->on('forms')->onDelete('cascade');
+        $t->foreign('deleted_by')->references('id')->on('users')->onDelete('set null');
     });
     echo "Creata tabella: submissions\n";
 }
@@ -280,6 +284,17 @@ if ($schema->hasTable('submissions') && !$schema->hasColumn('submissions', 'is_i
         $t->index(['form_id', 'is_imported'], 'submissions_form_imported_index');
     });
     echo "Aggiunta colonna: submissions.is_imported\n";
+}
+
+// --- submissions.deleted_at / deleted_by (archiviazione / soft-delete solo Super Admin) ---
+if ($schema->hasTable('submissions') && !$schema->hasColumn('submissions', 'deleted_at')) {
+    $schema->table('submissions', function (Blueprint $t) {
+        $t->timestamp('deleted_at')->nullable()->after('created_at');
+        $t->unsignedBigInteger('deleted_by')->nullable()->after('deleted_at');
+        $t->index(['form_id', 'deleted_at'], 'submissions_form_deleted_index');
+        $t->foreign('deleted_by')->references('id')->on('users')->onDelete('set null');
+    });
+    echo "Aggiunte colonne: submissions.deleted_at, deleted_by\n";
 }
 
 // --- brevo_attributes ---

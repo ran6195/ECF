@@ -95,10 +95,15 @@ return (static function () {
         ->add(new AuthMiddleware())->add(new AdminCorsMiddleware());
 
     // Tutte le submission trasversali ai form (filtrabili e paginabili; solo admin e super_admin).
+    // Archiviazione (soft-delete) e ripristino delle prove di test riservati ai soli super_admin.
     $app->group('/api/submissions', function ($group) {
         $group->get('', [SubmissionController::class, 'all']);
         $group->get('/latest', [SubmissionController::class, 'latest']);
         $group->get('/export', [SubmissionController::class, 'exportAll']);
+        $group->post('/bulk-delete', [SubmissionController::class, 'bulkDelete'])->add(new AuthMiddleware('delete_submissions'));
+        $group->post('/bulk-restore', [SubmissionController::class, 'bulkRestore'])->add(new AuthMiddleware('delete_submissions'));
+        $group->delete('/{id:[0-9]+}', [SubmissionController::class, 'destroy'])->add(new AuthMiddleware('delete_submissions'));
+        $group->post('/{id:[0-9]+}/restore', [SubmissionController::class, 'restore'])->add(new AuthMiddleware('delete_submissions'));
     })->add(new AuthMiddleware('view_all_submissions'))->add(new AdminCorsMiddleware());
 
     // Gestione utenti con gerarchia RBAC (solo admin e super_admin).

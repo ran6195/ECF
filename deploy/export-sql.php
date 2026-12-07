@@ -158,9 +158,13 @@ CREATE TABLE IF NOT EXISTS `submissions` (
   `autoresponder_error` VARCHAR(500) NULL,
   `is_imported` TINYINT(1) NOT NULL DEFAULT 0,
   `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `deleted_at` TIMESTAMP NULL DEFAULT NULL,
+  `deleted_by` BIGINT UNSIGNED NULL DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `submissions_form_imported_index` (`form_id`,`is_imported`),
-  CONSTRAINT `submissions_form_id_foreign` FOREIGN KEY (`form_id`) REFERENCES `forms` (`id`) ON DELETE CASCADE
+  KEY `submissions_form_deleted_index` (`form_id`,`deleted_at`),
+  CONSTRAINT `submissions_form_id_foreign` FOREIGN KEY (`form_id`) REFERENCES `forms` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `submissions_deleted_by_foreign` FOREIGN KEY (`deleted_by`) REFERENCES `users` (`id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- --- brevo_attributes ---
