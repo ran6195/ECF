@@ -51,10 +51,22 @@ const form = reactive({
   spam_alert_window_minutes: 60,
   spam_alert_cooldown_minutes: 60,
   spam_alert_recipients: [],
+  file_retention_months: null,
 })
 
 // Navigazione a tab dell'editor (elimina lo scroll verticale continuo).
 const activeTab = ref(isEdit.value ? 'fields' : 'settings')
+
+// Campi file: abilitano conservazione dei file e avviso reCAPTCHA.
+const hasFileFields = computed(() => form.fields.some((f) => f.type === 'file'))
+const FILE_RETENTION_OPTIONS = [
+  { value: null, label: 'Nessuna scadenza (finché esiste la submission)' },
+  { value: 3, label: '3 mesi' },
+  { value: 6, label: '6 mesi' },
+  { value: 12, label: '12 mesi' },
+  { value: 24, label: '24 mesi' },
+  { value: 36, label: '36 mesi' },
+]
 const sideTab = ref('preview')
 const showPreview = ref(true)
 
@@ -97,6 +109,7 @@ const placeholderChips = computed(() => {
   const chips = [{ token: '{form_name}', label: 'Nome form' }]
   const seen = new Set(['form_name'])
   form.fields.forEach((f, idx) => {
+    if (f.type === 'section') return // le sezioni non hanno un valore da interpolare
     const key = slugKey(f.key, idx)
     if (!key || seen.has(key)) return
     seen.add(key)
@@ -232,11 +245,24 @@ let keySeq = 1
 function newField() {
   const k = keySeq++
   expandedFields[k] = true
-  return { _k: k, id: null, key: '', label: '', type: 'text', required: false, placeholder: '', options: null, validation: null, sort_order: 0 }
+  return { _k: k, id: null, key: '', label: '', type: 'text', required: false, placeholder: '', options: null, validation: null, content: '', help: '', sort_order: 0 }
 }
 
 function addField() {
   form.fields.push(newField())
+  activeTab.value = 'fields'
+}
+
+// Campi data disponibili come riferimento per le date collegate (min_field/max_field).
+const dateFields = computed(() =>
+  form.fields
+    .map((f, idx) => ({ key: slugKey(f.key, idx), label: f.label, type: f.type }))
+    .filter((f) => f.type === 'date')
+)
+
+// Sezione: blocco di titolo + testo che raggruppa i campi successivi.
+function addSection() {
+  form.fields.push({ ...newField(), type: 'section' })
   activeTab.value = 'fields'
 }
 function removeField(i) {
@@ -351,6 +377,7 @@ function buildPayload() {
     spam_alert_window_minutes: Number(form.spam_alert_window_minutes) || 60,
     spam_alert_cooldown_minutes: Number(form.spam_alert_cooldown_minutes) || 60,
     spam_alert_recipients: spamAlertRecipients.length ? spamAlertRecipients : null,
+    file_retention_months: form.file_retention_months ? Number(form.file_retention_months) : null,
     fields: form.fields.map((f, i) => ({
       id: f.id || undefined,
       key: f.key,
@@ -360,6 +387,8 @@ function buildPayload() {
       placeholder: f.placeholder || null,
       options: Array.isArray(f.options) && f.options.length ? f.options : null,
       validation: f.validation && Object.keys(f.validation).length ? f.validation : null,
+      content: f.type === 'section' ? f.content || null : null,
+      help: ['section', 'hidden'].includes(f.type) ? null : (f.help || '').trim() || null,
       sort_order: i,
     })),
   }
@@ -569,6 +598,7 @@ onUnmounted(() => {
                 :field="element"
                 :index="index"
                 :expanded="isFieldExpanded(element)"
+                :date-fields="dateFields"
                 @toggle="toggleField(element)"
                 @remove="removeField(index)"
               />
@@ -577,6 +607,22 @@ onUnmounted(() => {
 
           <div v-if="form.fields.length && canEdit" style="margin-top:10px">
             <button type="button" class="btn small secondary" @click="addField">+ Aggiungi campo</button>
+            <button type="button" class="btn small ghost" style="margin-left:6px" @click="addSection">+ Aggiungi sezione</button>
+          </div>
+
+          <div v-if="hasFileFields" class="file-settings">
+            <p v-if="!form.recaptcha_enabled" class="alert warning small" style="margin:0 0 10px">
+              Questo form accetta file: è consigliato attivare reCAPTCHA (tab Anti-spam) per limitare gli invii automatici.
+            </p>
+            <div class="form-row" style="margin-bottom:0">
+              <label class="field-label">Conservazione dei file caricati</label>
+              <select v-model="form.file_retention_months" :disabled="!canEdit">
+                <option v-for="o in FILE_RETENTION_OPTIONS" :key="String(o.value)" :value="o.value">{{ o.label }}</option>
+              </select>
+              <p class="muted small" style="margin:4px 0 0">
+                Oltre il periodo i file vengono eliminati automaticamente; la submission resta con i nomi dei file. Eliminando il form si eliminano anche i suoi file.
+              </p>
+            </div>
           </div>
         </section>
 
@@ -968,6 +1014,11 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.file-settings {
+  border-top: 1px solid var(--ed-line-soft);
+  margin-top: 14px;
+  padding-top: 12px;
+}
 .builder-topbar {
   position: sticky;
   top: 0;

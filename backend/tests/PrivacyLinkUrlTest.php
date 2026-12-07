@@ -74,6 +74,7 @@ final class PrivacyLinkUrlTest extends TestCase
             $t->unsignedSmallInteger('spam_alert_window_minutes')->default(60);
             $t->unsignedSmallInteger('spam_alert_cooldown_minutes')->default(60);
             $t->text('spam_alert_recipients')->nullable();
+            $t->unsignedSmallInteger('file_retention_months')->nullable();
             $t->string('status', 20)->default('draft');
             $t->timestamps();
         });
@@ -88,6 +89,8 @@ final class PrivacyLinkUrlTest extends TestCase
             $t->string('placeholder', 190)->nullable();
             $t->text('options')->nullable();
             $t->text('validation')->nullable();
+            $t->text('content')->nullable();
+            $t->string('help', 500)->nullable();
             $t->integer('sort_order')->default(0);
             $t->timestamps();
         });

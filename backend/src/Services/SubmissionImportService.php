@@ -54,7 +54,9 @@ final class SubmissionImportService
         /** @var array<string, FormField> $fieldsByKey */
         $fieldsByKey = [];
         foreach ($form->fields as $field) {
-            $fieldsByKey[$field->key] = $field;
+            if ($field->isInput()) {
+                $fieldsByKey[$field->key] = $field;
+            }
         }
 
         // Verifica che almeno una colonna mappi un campo o una chiave extra nel payload.

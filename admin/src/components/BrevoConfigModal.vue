@@ -33,6 +33,8 @@ const loadingCache = ref(false)
 const attributes = ref([]) // [{name, type}], da un test riuscito o dalla cache
 
 const emailFields = computed(() => props.fields.filter((f) => f.type === 'email'))
+// File e sezioni non sono sincronizzabili su Brevo (il server li scarta dalla mappatura).
+const mappableFields = computed(() => props.fields.filter((f) => !['file', 'section'].includes(f.type)))
 const canAdvance = computed(() => attributes.value.length > 0 || Object.keys(mappingLocal).length > 0)
 const canSave = computed(() => !!mappingLocal.EMAIL)
 
@@ -166,7 +168,7 @@ function save() {
             <label class="field-label small">{{ attr.name }} <span class="muted">({{ attr.type || 'text' }})</span></label>
             <select :value="mappingLocal[attr.name] || ''" @change="setMapping(attr.name, $event.target.value)">
               <option value="">Nessuno</option>
-              <option v-for="f in fields" :key="f.key" :value="f.key">{{ f.label }} ({{ f.key }})</option>
+              <option v-for="f in mappableFields" :key="f.key" :value="f.key">{{ f.label }} ({{ f.key }})</option>
             </select>
           </div>
         </div>

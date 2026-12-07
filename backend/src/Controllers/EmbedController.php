@@ -8,6 +8,7 @@ use Ecf\Models\Form;
 use Ecf\Models\Submission;
 use Ecf\Services\Auditor;
 use Ecf\Services\BrevoService;
+use Ecf\Services\FileStorage;
 use Ecf\Services\FormRenderer;
 use Ecf\Services\FormValidator;
 use Ecf\Services\NotificationService;
@@ -72,7 +73,15 @@ final class EmbedController
 
         Auditor::instance()->setFormId($form->id);
 
+        // Se il corpo multipart supera post_max_size PHP scarta in silenzio sia
+        // $_POST sia $_FILES: senza questo controllo l'utente vedrebbe errori
+        // "campo obbligatorio" su tutto il form invece del vero motivo.
+        if ($this->exceedsPostMaxSize($request)) {
+            return Response::error($response, 'I file allegati superano la dimensione massima consentita. Riduci il numero o la dimensione dei file e riprova.', 413);
+        }
+
         $input = (array) ($request->getParsedBody() ?? []);
+        $files = $request->getUploadedFiles();
 
         // Honeypot valorizzato → silent drop: rispondo ok senza salvare, ma
         // registro il tentativo nel Registro attività (categoria security) e
@@ -108,8 +117,26 @@ final class EmbedController
         }
 
         $validator = new FormValidator();
-        if (!$validator->validate($form, $input)) {
+        if (!$validator->validate($form, $input, $files)) {
             return Response::validationError($response, $validator->errors());
+        }
+
+        // Elaborazione dei file (ricodifica immagini) PRIMA di salvare la
+        // submission: un'immagine non decodificabile diventa un normale 422.
+        $storage = new FileStorage();
+        $prepared = [];
+        foreach ($validator->acceptedFiles() as $fieldKey => $items) {
+            foreach ($items as $item) {
+                try {
+                    $prepared[] = ['field_key' => (string) $fieldKey, 'name' => $item['name']]
+                        + $storage->prepare($item['file'], $item['type']);
+                } catch (\RuntimeException $e) {
+                    $storage->discardPrepared($prepared);
+                    return Response::validationError($response, [
+                        (string) $fieldKey => [sprintf('"%s": %s', $item['name'], $e->getMessage())],
+                    ]);
+                }
+            }
         }
 
         $submission = new Submission([
@@ -120,6 +147,19 @@ final class EmbedController
             'user_agent' => $this->str($request->getHeaderLine('User-Agent'), 255),
         ]);
         $submission->save();
+
+        if ($prepared !== []) {
+            try {
+                $storage->persist($submission, $prepared);
+            } catch (\Throwable $e) {
+                // Niente submission "a metà" (dati senza i file dichiarati nel payload).
+                $storage->discardPrepared($prepared);
+                $submission->forceDelete();
+                error_log('[ECF] Salvataggio file fallito: ' . $e->getMessage());
+
+                return Response::error($response, 'Non è stato possibile salvare i file allegati. Riprova più tardi.', 500);
+            }
+        }
 
         // Integrazioni post-salvataggio (Brevo, notifica email, autoresponder):
         // mai bloccanti per la risposta all'utente. La submission è già salvata
@@ -173,6 +213,31 @@ final class EmbedController
             ['id' => $submission->id, 'redirect_url' => $form->redirect_url ?: null],
             $form->success_message ?: 'Grazie! Il modulo è stato inviato.'
         );
+    }
+
+    private function exceedsPostMaxSize(Request $request): bool
+    {
+        $length = (int) $request->getHeaderLine('Content-Length');
+        $limit = $this->iniBytes((string) ini_get('post_max_size'));
+
+        return $limit > 0 && $length > $limit;
+    }
+
+    private function iniBytes(string $value): int
+    {
+        $value = trim($value);
+        if ($value === '') {
+            return 0;
+        }
+        $unit = strtolower(substr($value, -1));
+        $num = (int) $value;
+
+        return match ($unit) {
+            'g' => $num * 1024 ** 3,
+            'm' => $num * 1024 ** 2,
+            'k' => $num * 1024,
+            default => (int) $value,
+        };
     }
 
     private function str(?string $value, int $max): ?string

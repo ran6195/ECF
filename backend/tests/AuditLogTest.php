@@ -94,6 +94,7 @@ final class AuditLogTest extends TestCase
             $t->unsignedSmallInteger('spam_alert_window_minutes')->default(60);
             $t->unsignedSmallInteger('spam_alert_cooldown_minutes')->default(60);
             $t->text('spam_alert_recipients')->nullable();
+            $t->unsignedSmallInteger('file_retention_months')->nullable();
             $t->timestamps();
         });
 

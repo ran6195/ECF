@@ -8,6 +8,7 @@ use Ecf\Models\Form;
 use Ecf\Models\FormField;
 use Ecf\Models\User;
 use Ecf\Services\Auditor;
+use Ecf\Services\FileStorage;
 use Ecf\Services\FormDefinitionService;
 use Ecf\Services\FormRenderer;
 use Ecf\Support\FieldIcons;
@@ -115,6 +116,7 @@ final class FormController
             'spam_alert_window_minutes' => $this->boundedInt($body['spam_alert_window_minutes'] ?? null, 1, 1440, Form::SPAM_ALERT_DEFAULT_WINDOW_MINUTES),
             'spam_alert_cooldown_minutes' => $this->boundedInt($body['spam_alert_cooldown_minutes'] ?? null, 1, 1440, Form::SPAM_ALERT_DEFAULT_COOLDOWN_MINUTES),
             'spam_alert_recipients' => $this->normalizeEmailList($body['spam_alert_recipients'] ?? null),
+            'file_retention_months' => FormDefinitionService::normalizeRetentionMonths($body['file_retention_months'] ?? null),
             'status' => $body['status'] ?? 'draft',
         ]);
         $form->save();
@@ -202,6 +204,7 @@ final class FormController
             'spam_alert_window_minutes' => $this->boundedInt($body['spam_alert_window_minutes'] ?? $form->spam_alert_window_minutes, 1, 1440, Form::SPAM_ALERT_DEFAULT_WINDOW_MINUTES),
             'spam_alert_cooldown_minutes' => $this->boundedInt($body['spam_alert_cooldown_minutes'] ?? $form->spam_alert_cooldown_minutes, 1, 1440, Form::SPAM_ALERT_DEFAULT_COOLDOWN_MINUTES),
             'spam_alert_recipients' => array_key_exists('spam_alert_recipients', $body) ? $this->normalizeEmailList($body['spam_alert_recipients']) : $form->spam_alert_recipients,
+            'file_retention_months' => array_key_exists('file_retention_months', $body) ? FormDefinitionService::normalizeRetentionMonths($body['file_retention_months']) : $form->file_retention_months,
             'status' => $body['status'] ?? $form->status,
         ]);
         $form->save();
@@ -234,7 +237,10 @@ final class FormController
             return Response::error($response, 'Form non trovato.', 404);
         }
 
+        $formId = (int) $form->id;
         $form->delete(); // FK CASCADE rimuove fields e submissions
+        // Il CASCADE del DB rimuove i record submission_files, non i file su disco.
+        (new FileStorage())->deleteFormFiles($formId);
 
         return Response::success($response, null, 'Form eliminato.');
     }
@@ -293,7 +299,7 @@ final class FormController
         $fields = new Collection();
         foreach (array_values((array) ($body['fields'] ?? [])) as $i => $raw) {
             $type = in_array($raw['type'] ?? '', self::FIELD_TYPES, true) ? $raw['type'] : 'text';
-            $fields->push(new FormField([
+            $fields->push(new FormField(array_merge([
                 'key' => $this->slugKey((string) ($raw['key'] ?? ''), $i),
                 'label' => trim((string) ($raw['label'] ?? '')),
                 'type' => $type,
@@ -301,8 +307,10 @@ final class FormController
                 'placeholder' => $this->nullableStr($raw['placeholder'] ?? null),
                 'options' => $this->normalizeOptions($raw['options'] ?? null),
                 'validation' => $this->normalizeValidation($raw['validation'] ?? null),
+                'content' => FormDefinitionService::normalizeContent((string) $type, $raw['content'] ?? null),
+                'help' => FormDefinitionService::normalizeHelp((string) $type, $raw['help'] ?? null),
                 'sort_order' => $i,
-            ]));
+            ], FormDefinitionService::sectionOverrides((string) $type))));
         }
         $form->setRelation('fields', $fields);
 
@@ -348,8 +356,11 @@ final class FormController
                     'placeholder' => $this->nullableStr($raw['placeholder'] ?? null),
                     'options' => $this->normalizeOptions($raw['options'] ?? null),
                     'validation' => $this->normalizeValidation($raw['validation'] ?? null),
+                    'content' => FormDefinitionService::normalizeContent((string) $type, $raw['content'] ?? null),
+                'help' => FormDefinitionService::normalizeHelp((string) $type, $raw['help'] ?? null),
                     'sort_order' => isset($raw['sort_order']) ? (int) $raw['sort_order'] : $index,
                 ];
+                $data = FormDefinitionService::sectionOverrides((string) $type) + $data;
 
                 $id = isset($raw['id']) ? (int) $raw['id'] : 0;
                 if ($id > 0 && in_array($id, $existingIds, true)) {
@@ -405,6 +416,7 @@ final class FormController
             'spam_alert_window_minutes' => (int) ($form->spam_alert_window_minutes ?: Form::SPAM_ALERT_DEFAULT_WINDOW_MINUTES),
             'spam_alert_cooldown_minutes' => (int) ($form->spam_alert_cooldown_minutes ?: Form::SPAM_ALERT_DEFAULT_COOLDOWN_MINUTES),
             'spam_alert_recipients' => $form->spam_alert_recipients,
+            'file_retention_months' => $form->file_retention_months,
             'status' => $form->status,
             'fields' => $form->fields->map(fn (FormField $f) => [
                 'id' => $f->id,
@@ -415,6 +427,8 @@ final class FormController
                 'placeholder' => $f->placeholder,
                 'options' => $f->options,
                 'validation' => $f->validation,
+                'content' => $f->content,
+                'help' => $f->help,
                 'sort_order' => $f->sort_order,
             ])->values(),
         ];
@@ -537,7 +551,12 @@ final class FormController
         $keys = [];
         foreach ((array) ($body['fields'] ?? []) as $i => $f) {
             $label = trim((string) ($f['label'] ?? ''));
-            if ($label === '') {
+            if (($f['type'] ?? '') === 'section') {
+                // Una sezione può essere solo testo: serve almeno titolo o contenuto.
+                if ($label === '' && trim((string) ($f['content'] ?? '')) === '') {
+                    $errors["fields.$i.label"][] = 'Inserisci almeno il titolo o il testo della sezione.';
+                }
+            } elseif ($label === '') {
                 $errors["fields.$i.label"][] = 'La label è obbligatoria.';
             }
             $key = $this->slugKey((string) ($f['key'] ?? ''), (int) $i);
@@ -693,6 +712,10 @@ final class FormController
 
         $validKeys = [];
         foreach ($incomingFields as $i => $f) {
+            // I campi file non hanno un valore sensato da sincronizzare su Brevo.
+            if (in_array($f['type'] ?? '', ['file', 'section'], true)) {
+                continue;
+            }
             $validKeys[] = $this->slugKey((string) ($f['key'] ?? ''), (int) $i);
         }
 
@@ -750,42 +773,7 @@ final class FormController
 
     private function normalizeValidation(mixed $value): ?array
     {
-        if (!is_array($value)) {
-            return null;
-        }
-
-        $allowed = ['min', 'max', 'minLength', 'maxLength', 'regex', 'link_url', 'link_text', 'start_time', 'end_time', 'step', 'exclude_past', 'exclude_weekends', 'placeholder_label', 'icon'];
-        $boolKeys = ['exclude_past', 'exclude_weekends'];
-        $out = [];
-        foreach ($allowed as $k) {
-            if (in_array($k, $boolKeys, true)) {
-                if (!empty($value[$k])) {
-                    $out[$k] = true;
-                }
-                continue;
-            }
-            if (isset($value[$k]) && $value[$k] !== '' && $value[$k] !== null) {
-                if ($k === 'link_url') {
-                    $url = FormDefinitionService::normalizePrivacyLinkUrl($value[$k]);
-                    if ($url !== null) {
-                        $out[$k] = $url;
-                    }
-                    continue;
-                }
-                // L'icona deve esistere nell'elenco noto: è un nome usato per
-                // scegliere l'SVG da iniettare, non testo libero.
-                if ($k === 'icon') {
-                    $icon = (string) $value[$k];
-                    if (FieldIcons::isValid($icon)) {
-                        $out[$k] = $icon;
-                    }
-                    continue;
-                }
-                $out[$k] = in_array($k, ['regex', 'link_text', 'start_time', 'end_time', 'placeholder_label'], true) ? (string) $value[$k] : $value[$k];
-            }
-        }
-
-        return $out === [] ? null : $out;
+        return FormDefinitionService::normalizeValidationRules($value);
     }
 
     private function slugKey(string $key, int $index): string

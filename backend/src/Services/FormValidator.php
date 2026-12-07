@@ -6,6 +6,8 @@ namespace Ecf\Services;
 
 use Ecf\Models\Form;
 use Ecf\Models\FormField;
+use Ecf\Support\FileTypes;
+use Psr\Http\Message\UploadedFileInterface;
 
 /**
  * Validazione autoritativa lato server: applica le regole definite in
@@ -19,20 +21,49 @@ final class FormValidator
     /** @var array<string, mixed> */
     private array $clean = [];
 
+    /** @var array<string, array<int, array{file: UploadedFileInterface, type: string, name: string}>> */
+    private array $acceptedFiles = [];
+
+    private int $totalFileBytes = 0;
+
     /**
      * @param array<string, mixed> $input valori grezzi inviati dal client
+     * @param array<string, mixed> $files file caricati (PSR-7 getUploadedFiles()), per chiave campo
      * @return bool true se valido
      */
-    public function validate(Form $form, array $input): bool
+    public function validate(Form $form, array $input, array $files = []): bool
     {
         $this->errors = [];
         $this->clean = [];
+        $this->acceptedFiles = [];
+        $this->totalFileBytes = 0;
 
         foreach ($form->fields as $field) {
+            // Blocchi di presentazione (section): nessun valore da validare né salvare.
+            if (!$field->isInput()) {
+                continue;
+            }
+            if ($field->type === 'file') {
+                // Il valore testuale eventualmente inviato per un campo file è
+                // ignorato: conta solo ciò che arriva come upload reale.
+                $this->validateFiles($field, $files[$field->key] ?? null);
+                continue;
+            }
             $this->validateField($field, $input[$field->key] ?? null);
         }
 
+        $this->validateLinkedDates($form);
+
         return $this->errors === [];
+    }
+
+    /**
+     * File accettati dalla validazione, pronti per FileStorage::prepare().
+     * @return array<string, array<int, array{file: UploadedFileInterface, type: string, name: string}>>
+     */
+    public function acceptedFiles(): array
+    {
+        return $this->acceptedFiles;
     }
 
     /** @return array<string, string[]> */
@@ -64,7 +95,9 @@ final class FormValidator
         $value = is_string($raw) ? trim($raw) : $raw;
         $isEmpty = $value === null || $value === '';
 
-        if ($field->required && $isEmpty) {
+        // Hidden mai obbligatori, anche se salvati così in passato: l'errore
+        // sarebbe invisibile e bloccherebbe l'invio senza via d'uscita.
+        if ($field->required && $isEmpty && $field->type !== 'hidden') {
             $this->addError($key, sprintf('Il campo "%s" è obbligatorio.', $field->label));
             return;
         }
@@ -77,10 +110,25 @@ final class FormValidator
 
         $value = (string) $value;
 
+        // Hidden automatici: valori arbitrari della pagina ospite (URL, referrer, UTM):
+        // via i caratteri di controllo e lunghezza limitata, per non gonfiare il payload.
+        if ($field->type === 'hidden' && !empty(($field->validation ?? [])['auto'])) {
+            $value = mb_substr(trim((string) preg_replace('/[\x00-\x1F\x7F]+/u', ' ', $value)), 0, FormField::AUTO_MAX_LENGTH);
+        }
+
         switch ($field->type) {
             case 'email':
                 if (!filter_var($value, FILTER_VALIDATE_EMAIL)) {
                     $this->addError($key, sprintf('"%s" non è un indirizzo email valido.', $field->label));
+                }
+                break;
+
+            case 'tel':
+                // Formato libero ma plausibile: + solo in testa, separatori comuni,
+                // da 6 a 15 cifre (limite E.164). Si salva così come digitato.
+                $digits = (string) preg_replace('/\D+/', '', $value);
+                if (preg_match('/^\+?[0-9 .\-\/()]+$/', $value) !== 1 || strlen($digits) < 6 || strlen($digits) > 15) {
+                    $this->addError($key, sprintf('"%s" non è un numero di telefono valido.', $field->label));
                 }
                 break;
 
@@ -118,6 +166,91 @@ final class FormValidator
         $this->validateConstraints($field, $value);
 
         $this->clean[$key] = $value;
+    }
+
+    /**
+     * Campo "file": numero, dimensione e formato REALE (magic bytes) di ogni
+     * file. Nel payload pulito finisce l'elenco dei nomi originali ripuliti,
+     * così riepilogo email, CSV e lista submission funzionano senza modifiche.
+     */
+    private function validateFiles(FormField $field, mixed $raw): void
+    {
+        $key = $field->key;
+        $rules = $field->validation ?? [];
+        $label = $field->label;
+
+        $list = [];
+        foreach (is_array($raw) ? $raw : [$raw] as $item) {
+            if ($item instanceof UploadedFileInterface && $item->getError() !== UPLOAD_ERR_NO_FILE) {
+                $list[] = $item;
+            }
+        }
+
+        if ($list === []) {
+            if ($field->required) {
+                $this->addError($key, sprintf('Il campo "%s" è obbligatorio: carica almeno un file.', $label));
+                return;
+            }
+            $this->clean[$key] = [];
+            return;
+        }
+
+        $maxFiles = FileTypes::maxFilesFor($rules);
+        if (count($list) > $maxFiles) {
+            $this->addError($key, sprintf('"%s": puoi caricare al massimo %d file.', $label, $maxFiles));
+            return;
+        }
+
+        $accept = FileTypes::acceptFor($rules);
+        $accepted = [];
+        $names = [];
+
+        foreach ($list as $file) {
+            $name = FileTypes::sanitizeName((string) $file->getClientFilename());
+            $error = $file->getError();
+
+            if (in_array($error, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true)) {
+                $this->addError($key, sprintf('"%s" supera la dimensione massima consentita.', $name));
+                continue;
+            }
+            if ($error !== UPLOAD_ERR_OK) {
+                $this->addError($key, sprintf('Caricamento di "%s" non riuscito. Riprova.', $name));
+                continue;
+            }
+
+            $size = (int) $file->getSize();
+            if ($size <= 0) {
+                $this->addError($key, sprintf('"%s" è vuoto.', $name));
+                continue;
+            }
+            if ($size > FileTypes::MAX_FILE_BYTES) {
+                $this->addError($key, sprintf('"%s" supera i %s consentiti per file.', $name, FileTypes::humanSize(FileTypes::MAX_FILE_BYTES)));
+                continue;
+            }
+
+            $path = (string) $file->getStream()->getMetadata('uri');
+            $type = FileTypes::detect($path, $name, $accept);
+            if ($type === null) {
+                $this->addError($key, sprintf('"%s" non è in un formato ammesso (%s).', $name, FileTypes::labels($accept)));
+                continue;
+            }
+
+            $this->totalFileBytes += $size;
+            if ($this->totalFileBytes > FileTypes::MAX_TOTAL_BYTES) {
+                $this->addError($key, sprintf('I file allegati superano in totale i %s consentiti.', FileTypes::humanSize(FileTypes::MAX_TOTAL_BYTES)));
+                return;
+            }
+
+            $accepted[] = ['file' => $file, 'type' => $type, 'name' => $name];
+            $names[] = $name;
+        }
+
+        if (isset($this->errors[$key])) {
+            return;
+        }
+
+        $this->acceptedFiles[$key] = $accepted;
+        $this->clean[$key] = $names;
     }
 
     private function validateCheckbox(FormField $field, mixed $raw): void
@@ -218,6 +351,40 @@ final class FormValidator
         // ISO-8601: 6 = sabato, 7 = domenica.
         if (!empty($rules['exclude_weekends']) && (int) $date->format('N') >= 6) {
             $this->addError($field->key, sprintf('"%s" non può cadere di sabato o domenica.', $field->label));
+        }
+    }
+
+    /**
+     * Date collegate (validation.min_field / max_field): es. "data arrivo" non
+     * prima di "data partenza". Si confrontano solo valori già validi: se l'altra
+     * data è vuota o errata il vincolo non si applica (ci pensa il suo required).
+     * Le date ISO YYYY-MM-DD sono confrontabili come stringhe.
+     */
+    private function validateLinkedDates(Form $form): void
+    {
+        $labels = [];
+        foreach ($form->fields as $field) {
+            $labels[$field->key] = $field->label ?: $field->key;
+        }
+
+        foreach ($form->fields as $field) {
+            $value = $this->clean[$field->key] ?? null;
+            if ($field->type !== 'date' || !is_string($value) || $value === '' || isset($this->errors[$field->key])) {
+                continue;
+            }
+            $rules = $field->validation ?? [];
+
+            $minKey = $rules['min_field'] ?? null;
+            $min = is_string($minKey) && $minKey !== $field->key ? ($this->clean[$minKey] ?? null) : null;
+            if (is_string($min) && $this->isValidDate($min) && $value < $min) {
+                $this->addError($field->key, sprintf('"%s" non può essere precedente a "%s".', $field->label, $labels[$minKey] ?? $minKey));
+            }
+
+            $maxKey = $rules['max_field'] ?? null;
+            $max = is_string($maxKey) && $maxKey !== $field->key ? ($this->clean[$maxKey] ?? null) : null;
+            if (is_string($max) && $this->isValidDate($max) && $value > $max) {
+                $this->addError($field->key, sprintf('"%s" non può essere successiva a "%s".', $field->label, $labels[$maxKey] ?? $maxKey));
+            }
         }
     }
 

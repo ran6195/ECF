@@ -7,6 +7,7 @@ namespace Ecf\Services;
 use Ecf\Models\Form;
 use Ecf\Models\FormField;
 use Ecf\Support\FieldIcons;
+use Ecf\Support\FileTypes;
 use Ecf\Support\GoogleFonts;
 use Illuminate\Database\Capsule\Manager as DB;
 use Illuminate\Database\Eloquent\Collection;
@@ -33,6 +34,9 @@ final class FormDefinitionService
         'hidden',
         'privacy_consent',
         'time_slot',
+        'file',
+        'section',
+        'tel',
     ];
 
     public const STATUSES = ['draft', 'active', 'disabled'];
@@ -56,8 +60,13 @@ final class FormDefinitionService
         'step',
         'exclude_past',
         'exclude_weekends',
+        'min_field',
+        'max_field',
+        'auto',
         'placeholder_label',
         'icon',
+        'max_files',
+        'accept',
     ];
 
     /** Chiavi di top-level riconosciute su POST/PATCH /api/v1/forms. */
@@ -88,6 +97,7 @@ final class FormDefinitionService
         'spam_alert_window_minutes',
         'spam_alert_cooldown_minutes',
         'spam_alert_recipients',
+        'file_retention_months',
         'status',
         'fields',
     ];
@@ -255,7 +265,74 @@ final class FormDefinitionService
             }
         }
 
+        if (array_key_exists('file_retention_months', $body) && $body['file_retention_months'] !== null) {
+            $months = $body['file_retention_months'];
+            if (!is_int($months) && !(is_string($months) && ctype_digit($months))) {
+                $errors['file_retention_months'][] = 'file_retention_months deve essere un intero tra 1 e 120 oppure null (nessuna scadenza).';
+            } elseif ((int) $months < 1 || (int) $months > 120) {
+                $errors['file_retention_months'][] = 'file_retention_months deve essere un intero tra 1 e 120 oppure null (nessuna scadenza).';
+            }
+        }
+
         return $errors;
+    }
+
+    /**
+     * Testo di un blocco section: solo per type=section, troncato al massimo
+     * consentito, null se vuoto.
+     */
+    public static function normalizeContent(string $type, mixed $value): ?string
+    {
+        if ($type !== 'section' || !is_string($value)) {
+            return null;
+        }
+        $value = trim(str_replace(["\r\n", "\r"], "\n", $value));
+
+        return $value === '' ? null : mb_substr($value, 0, FormField::CONTENT_MAX_LENGTH);
+    }
+
+    /**
+     * Testo di aiuto: testo semplice su una riga logica (gli a capo diventano
+     * spazi), max 500 caratteri. Non ha senso su sezioni e campi nascosti.
+     */
+    public static function normalizeHelp(string $type, mixed $value): ?string
+    {
+        if (in_array($type, ['section', 'hidden'], true) || !is_string($value)) {
+            return null;
+        }
+        $value = trim((string) preg_replace('/\s+/u', ' ', $value));
+
+        return $value === '' ? null : mb_substr($value, 0, FormField::HELP_MAX_LENGTH);
+    }
+
+    /**
+     * Una sezione non raccoglie dati: required/placeholder/options/validation
+     * vengono sempre azzerati, qualunque cosa arrivi dal client.
+     *
+     * @return array<string, mixed>
+     */
+    public static function sectionOverrides(string $type): array
+    {
+        if ($type === 'section') {
+            return ['required' => false, 'placeholder' => null, 'options' => null, 'validation' => null];
+        }
+
+        // Un campo nascosto non può essere obbligatorio: il visitatore non lo vede
+        // e non potrebbe correggerlo (es. utm_medium assente dall'URL).
+        return $type === 'hidden' ? ['required' => false] : [];
+    }
+
+    /**
+     * Periodo di conservazione dei file (mesi) oppure null = nessuna scadenza.
+     */
+    public static function normalizeRetentionMonths(mixed $value): ?int
+    {
+        if ($value === null || $value === '' || !is_numeric($value)) {
+            return null;
+        }
+        $n = (int) $value;
+
+        return $n >= 1 ? min(120, $n) : null;
     }
 
     /**
@@ -294,6 +371,7 @@ final class FormDefinitionService
             'spam_alert_window_minutes' => (int) ($existing->spam_alert_window_minutes ?: Form::SPAM_ALERT_DEFAULT_WINDOW_MINUTES),
             'spam_alert_cooldown_minutes' => (int) ($existing->spam_alert_cooldown_minutes ?: Form::SPAM_ALERT_DEFAULT_COOLDOWN_MINUTES),
             'spam_alert_recipients' => $existing->spam_alert_recipients,
+            'file_retention_months' => $existing->file_retention_months,
             'status' => $existing->status,
             'fields' => $existing->fields->map(fn (FormField $f) => [
                 'id' => $f->id,
@@ -304,6 +382,8 @@ final class FormDefinitionService
                 'placeholder' => $f->placeholder,
                 'options' => $f->options,
                 'validation' => $f->validation,
+                'content' => $f->content,
+                'help' => $f->help,
                 'sort_order' => $f->sort_order,
             ])->values()->all(),
         ];
@@ -386,6 +466,7 @@ final class FormDefinitionService
             'spam_alert_window_minutes' => is_numeric($body['spam_alert_window_minutes'] ?? null) ? max(1, min(1440, (int) $body['spam_alert_window_minutes'])) : Form::SPAM_ALERT_DEFAULT_WINDOW_MINUTES,
             'spam_alert_cooldown_minutes' => is_numeric($body['spam_alert_cooldown_minutes'] ?? null) ? max(1, min(1440, (int) $body['spam_alert_cooldown_minutes'])) : Form::SPAM_ALERT_DEFAULT_COOLDOWN_MINUTES,
             'spam_alert_recipients' => $this->normalizeEmailList($body['spam_alert_recipients'] ?? null),
+            'file_retention_months' => self::normalizeRetentionMonths($body['file_retention_months'] ?? null),
             'status' => is_string($body['status'] ?? null) ? $body['status'] : $defaultStatus,
         ];
     }
@@ -411,16 +492,18 @@ final class FormDefinitionService
                 continue;
             }
             $type = in_array($raw['type'] ?? '', self::FIELD_TYPES, true) ? (string) $raw['type'] : 'text';
-            $fields->push(new FormField([
+            $fields->push(new FormField(array_merge([
                 'key' => $this->slugKey((string) ($raw['key'] ?? ''), $i),
                 'label' => trim((string) ($raw['label'] ?? '')),
                 'type' => $type,
                 'required' => $type === 'privacy_consent' ? true : !empty($raw['required']),
                 'placeholder' => $this->nullableStr($raw['placeholder'] ?? null),
                 'options' => $this->normalizeOptions($raw['options'] ?? null),
-                'validation' => $this->normalizeValidation($raw['validation'] ?? null),
+                'validation' => self::normalizeValidationRules($raw['validation'] ?? null),
+                'content' => self::normalizeContent($type, $raw['content'] ?? null),
+                'help' => self::normalizeHelp($type, $raw['help'] ?? null),
                 'sort_order' => isset($raw['sort_order']) ? (int) $raw['sort_order'] : $i,
-            ]));
+            ], self::sectionOverrides($type))));
         }
         $form->setRelation('fields', $fields);
 
@@ -473,9 +556,12 @@ final class FormDefinitionService
                     'required' => $type === 'privacy_consent' ? true : !empty($raw['required']),
                     'placeholder' => $this->nullableStr($raw['placeholder'] ?? null),
                     'options' => $this->normalizeOptions($raw['options'] ?? null),
-                    'validation' => $this->normalizeValidation($raw['validation'] ?? null),
+                    'validation' => self::normalizeValidationRules($raw['validation'] ?? null),
+                    'content' => self::normalizeContent($type, $raw['content'] ?? null),
+                    'help' => self::normalizeHelp($type, $raw['help'] ?? null),
                     'sort_order' => isset($raw['sort_order']) ? (int) $raw['sort_order'] : $index,
                 ];
+                $data = self::sectionOverrides($type) + $data;
 
                 if ($id > 0) {
                     $form->fields()->find($id)?->update($data);
@@ -532,6 +618,7 @@ final class FormDefinitionService
             'spam_alert_window_minutes' => (int) ($form->spam_alert_window_minutes ?: Form::SPAM_ALERT_DEFAULT_WINDOW_MINUTES),
             'spam_alert_cooldown_minutes' => (int) ($form->spam_alert_cooldown_minutes ?: Form::SPAM_ALERT_DEFAULT_COOLDOWN_MINUTES),
             'spam_alert_recipients' => $form->spam_alert_recipients,
+            'file_retention_months' => $form->file_retention_months,
             'embed_url' => $embedUrl,
             'embed_snippet' => $embedSnippet,
             'admin_url' => $adminUrl,
@@ -549,6 +636,8 @@ final class FormDefinitionService
                 'placeholder' => $f->placeholder,
                 'options' => $f->options,
                 'validation' => $f->validation,
+                'content' => $f->content,
+                'help' => $f->help,
                 'sort_order' => $f->sort_order,
             ])->values()->all();
         }
@@ -638,7 +727,7 @@ final class FormDefinitionService
     private function validateFieldsStrict(array $fields, array &$errors): void
     {
         $seenKeys = [];
-        $allowedFieldProps = ['id', 'key', 'label', 'type', 'required', 'placeholder', 'options', 'validation', 'sort_order'];
+        $allowedFieldProps = ['id', 'key', 'label', 'type', 'required', 'placeholder', 'options', 'validation', 'content', 'help', 'sort_order'];
 
         foreach ($fields as $i => $f) {
             if (!is_array($f)) {
@@ -653,7 +742,8 @@ final class FormDefinitionService
             }
 
             $label = trim((string) ($f['label'] ?? ''));
-            if ($label === '') {
+            $isSection = ($f['type'] ?? '') === 'section';
+            if ($label === '' && !$isSection) {
                 $errors["fields.{$i}.label"][] = 'La label è obbligatoria.';
             } elseif (mb_strlen($label) > 190) {
                 $errors["fields.{$i}.label"][] = 'La label non può superare i 190 caratteri.';
@@ -669,6 +759,34 @@ final class FormDefinitionService
                 $errors["fields.{$i}.key"][] = "Chiave duplicata: {$key}.";
             }
             $seenKeys[] = $key;
+
+            // content: solo per le sezioni (testo in mini-markdown).
+            if (array_key_exists('content', $f) && $f['content'] !== null) {
+                if (!$isSection) {
+                    $errors["fields.{$i}.content"][] = 'content è ammesso solo sui campi di tipo section.';
+                } elseif (!is_string($f['content'])) {
+                    $errors["fields.{$i}.content"][] = 'content deve essere una stringa (mini-markdown) oppure null.';
+                } elseif (mb_strlen($f['content']) > FormField::CONTENT_MAX_LENGTH) {
+                    $errors["fields.{$i}.content"][] = 'content non può superare i ' . FormField::CONTENT_MAX_LENGTH . ' caratteri.';
+                }
+            }
+            if ($type === 'hidden' && !empty($f['required'])) {
+                $errors["fields.{$i}.required"][] = 'Un campo hidden non può essere obbligatorio: il visitatore non lo vede e non potrebbe correggerlo.';
+            }
+
+            // help: testo semplice sotto il controllo, non per sezioni né campi nascosti.
+            if (array_key_exists('help', $f) && $f['help'] !== null) {
+                if (in_array($type, ['section', 'hidden'], true)) {
+                    $errors["fields.{$i}.help"][] = 'help non è ammesso sui campi di tipo section o hidden.';
+                } elseif (!is_string($f['help'])) {
+                    $errors["fields.{$i}.help"][] = 'help deve essere una stringa (testo semplice) oppure null.';
+                } elseif (mb_strlen($f['help']) > FormField::HELP_MAX_LENGTH) {
+                    $errors["fields.{$i}.help"][] = 'help non può superare i ' . FormField::HELP_MAX_LENGTH . ' caratteri.';
+                }
+            }
+            if ($isSection && $label === '' && trim((string) ($f['content'] ?? '')) === '') {
+                $errors["fields.{$i}.label"][] = 'Una sezione richiede almeno un titolo (label) o un testo (content).';
+            }
 
             // Opzioni obbligatorie per select / radio / checkbox.
             if (is_string($type) && in_array($type, self::OPTION_FIELD_TYPES, true)) {
@@ -705,6 +823,36 @@ final class FormDefinitionService
                 }
             }
 
+            if (array_key_exists('auto', $val) && $val['auto'] !== null && $val['auto'] !== '') {
+                if ($type !== 'hidden') {
+                    $errors["fields.{$i}.validation.auto"][] = 'auto è ammesso solo sui campi di tipo hidden.';
+                } elseif (!is_string($val['auto']) || !in_array($val['auto'], FormField::AUTO_SOURCES, true)) {
+                    $errors["fields.{$i}.validation.auto"][] = 'Sorgente auto non valida. Ammesse: ' . implode(', ', FormField::AUTO_SOURCES) . '.';
+                }
+            }
+
+            if ($type === 'file') {
+                if (array_key_exists('max_files', $val) && $val['max_files'] !== null) {
+                    $mf = $val['max_files'];
+                    if (!is_int($mf) || $mf < 1 || $mf > FileTypes::MAX_FILES_PER_FIELD) {
+                        $errors["fields.{$i}.validation.max_files"][] = 'max_files deve essere un intero tra 1 e ' . FileTypes::MAX_FILES_PER_FIELD . '.';
+                    }
+                }
+                if (array_key_exists('accept', $val) && $val['accept'] !== null) {
+                    if (!is_array($val['accept']) || $val['accept'] === []) {
+                        $errors["fields.{$i}.validation.accept"][] = 'accept deve essere un array non vuoto di formati. Ammessi: ' . implode(', ', FileTypes::tokens()) . '.';
+                    } else {
+                        foreach ($val['accept'] as $tok) {
+                            if (!is_string($tok) || !FileTypes::isValidToken(strtolower($tok))) {
+                                $errors["fields.{$i}.validation.accept"][] = "Formato non ammesso '" . (is_scalar($tok) ? (string) $tok : gettype($tok)) . "'. Ammessi: " . implode(', ', FileTypes::tokens()) . '.';
+                            }
+                        }
+                    }
+                }
+            } elseif (array_key_exists('max_files', $val) || array_key_exists('accept', $val)) {
+                $errors["fields.{$i}.validation"][] = 'max_files e accept sono ammessi solo sui campi di tipo file.';
+            }
+
             if ($type === 'time_slot') {
                 foreach (['start_time', 'end_time'] as $tk) {
                     if (isset($val[$tk]) && $val[$tk] !== '' && !preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', (string) $val[$tk])) {
@@ -713,6 +861,43 @@ final class FormDefinitionService
                 }
                 if (isset($val['step']) && $val['step'] !== '' && (!is_numeric($val['step']) || (int) $val['step'] < 5 || (int) $val['step'] > 720)) {
                     $errors["fields.{$i}.validation.step"][] = 'step deve essere un intero tra 5 e 720 minuti.';
+                }
+            }
+        }
+
+        $this->validateLinkedDatesStrict($fields, $errors);
+    }
+
+    /**
+     * Date collegate: validation.min_field / max_field ammessi solo sui campi date
+     * e devono puntare alla key di un ALTRO campo date dello stesso form.
+     *
+     * @param array<int|string, mixed> $fields
+     * @param array<string, string[]> $errors
+     */
+    private function validateLinkedDatesStrict(array $fields, array &$errors): void
+    {
+        $dateKeys = [];
+        foreach ($fields as $i => $f) {
+            if (is_array($f) && ($f['type'] ?? '') === 'date') {
+                $dateKeys[] = $this->slugKey((string) ($f['key'] ?? ''), (int) $i);
+            }
+        }
+
+        foreach ($fields as $i => $f) {
+            if (!is_array($f) || !is_array($f['validation'] ?? null)) {
+                continue;
+            }
+            $ownKey = $this->slugKey((string) ($f['key'] ?? ''), (int) $i);
+            foreach (['min_field', 'max_field'] as $rule) {
+                $ref = $f['validation'][$rule] ?? null;
+                if ($ref === null || $ref === '') {
+                    continue;
+                }
+                if (($f['type'] ?? '') !== 'date') {
+                    $errors["fields.{$i}.validation.{$rule}"][] = "{$rule} è ammesso solo sui campi di tipo date.";
+                } elseif (!is_string($ref) || $ref === $ownKey || !in_array($ref, $dateKeys, true)) {
+                    $errors["fields.{$i}.validation.{$rule}"][] = "{$rule} deve essere la key di un altro campo date del form.";
                 }
             }
         }
@@ -835,7 +1020,8 @@ final class FormDefinitionService
 
         $validKeys = [];
         foreach ($incomingFields as $i => $f) {
-            if (is_array($f)) {
+            // File e sezioni non hanno un valore sensato da sincronizzare su Brevo.
+            if (is_array($f) && !in_array($f['type'] ?? '', ['file', 'section'], true)) {
                 $validKeys[] = $this->slugKey((string) ($f['key'] ?? ''), (int) $i);
             }
         }
@@ -875,8 +1061,13 @@ final class FormDefinitionService
         return $out === [] ? null : $out;
     }
 
-    /** @return array<string, mixed>|null */
-    private function normalizeValidation(mixed $value): ?array
+    /**
+     * Whitelist e normalizzazione di `validation`: unica implementazione,
+     * usata sia dall'API v1 sia dall'editor admin (FormController).
+     *
+     * @return array<string, mixed>|null
+     */
+    public static function normalizeValidationRules(mixed $value): ?array
     {
         if (!is_array($value)) {
             return null;
@@ -903,6 +1094,37 @@ final class FormDefinitionService
                     $icon = (string) $value[$k];
                     if (FieldIcons::isValid($icon)) {
                         $out[$k] = $icon;
+                    }
+                    continue;
+                }
+                if ($k === 'max_files') {
+                    if (is_numeric($value[$k])) {
+                        $out[$k] = max(1, min(FileTypes::MAX_FILES_PER_FIELD, (int) $value[$k]));
+                    }
+                    continue;
+                }
+                if ($k === 'accept') {
+                    if (is_array($value[$k])) {
+                        $tokens = array_values(array_unique(array_filter(
+                            array_map(static fn ($t) => strtolower(trim((string) $t)), $value[$k]),
+                            static fn (string $t) => FileTypes::isValidToken($t)
+                        )));
+                        if ($tokens !== []) {
+                            $out[$k] = $tokens;
+                        }
+                    }
+                    continue;
+                }
+                if ($k === 'auto') {
+                    if (is_string($value[$k]) && in_array($value[$k], FormField::AUTO_SOURCES, true)) {
+                        $out[$k] = $value[$k];
+                    }
+                    continue;
+                }
+                if ($k === 'min_field' || $k === 'max_field') {
+                    // Riferimento a un altro campo data: solo la sua key (slug).
+                    if (is_string($value[$k]) && preg_match('/^[a-z0-9_]{1,100}$/', $value[$k]) === 1) {
+                        $out[$k] = $value[$k];
                     }
                     continue;
                 }

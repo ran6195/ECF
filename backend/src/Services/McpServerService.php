@@ -460,6 +460,8 @@ final class McpServerService
         $uuid = $form->uuid;
         $name = $form->name;
         $form->delete();
+        // Il CASCADE del DB rimuove i record submission_files, non i file su disco.
+        (new FileStorage())->deleteFormFiles((int) $id);
 
         return $this->toolSuccess(['deleted' => true, 'id' => $id, 'uuid' => $uuid, 'name' => $name]);
     }
@@ -487,6 +489,7 @@ final class McpServerService
 
         $total = (clone $builder)->count();
         $items = $builder
+            ->with('files')
             ->orderByDesc('created_at')
             ->orderByDesc('id')
             ->forPage($page, $perPage)
@@ -745,7 +748,8 @@ final class McpServerService
                         'spam_alert_window_minutes' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 1440],
                         'spam_alert_cooldown_minutes' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 1440],
                         'spam_alert_recipients' => ['type' => ['array', 'null'], 'items' => ['type' => 'string']],
-                        'fields' => ['type' => 'array', 'items' => ['type' => 'object'], 'description' => 'Elenco campi ordinati del form.'],
+                        'file_retention_months' => ['type' => ['integer', 'null'], 'minimum' => 1, 'maximum' => 120, 'description' => 'Mesi di conservazione dei file caricati (null = nessuna scadenza).'],
+                        'fields' => ['type' => 'array', 'items' => ['type' => 'object'], 'description' => 'Elenco campi ordinati del form. Tipi e regole validation (incluso type=file con max_files/accept) in get_schema.'],
                     ],
                 ],
                 'annotations' => $writeSafe,
@@ -779,6 +783,7 @@ final class McpServerService
                         'spam_alert_window_minutes' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 1440],
                         'spam_alert_cooldown_minutes' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 1440],
                         'spam_alert_recipients' => ['type' => ['array', 'null'], 'items' => ['type' => 'string']],
+                        'file_retention_months' => ['type' => ['integer', 'null'], 'minimum' => 1, 'maximum' => 120, 'description' => 'Mesi di conservazione dei file caricati (null = nessuna scadenza).'],
                         'fields' => ['type' => 'array', 'items' => ['type' => 'object']],
                     ],
                 ],
@@ -917,6 +922,7 @@ final class McpServerService
             'notify_error' => $s->notify_error,
             'autoresponder_sent_at' => optional($s->autoresponder_sent_at)->toIso8601String(),
             'autoresponder_error' => $s->autoresponder_error,
+            'files' => FileStorage::apiFiles($s),
             'created_at' => optional($s->created_at)->toIso8601String(),
         ];
     }

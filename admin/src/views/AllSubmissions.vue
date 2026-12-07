@@ -3,6 +3,7 @@ import { ref, reactive, computed, watch, onMounted } from 'vue'
 import { api } from '../api/client'
 import { useAuth } from '../api/auth'
 import { useToast } from '../composables/useToast'
+import SubmissionFiles from '../components/SubmissionFiles.vue'
 import { useSubmissionsLive } from '../composables/useSubmissionsLive'
 
 const { can } = useAuth()
@@ -581,6 +582,13 @@ onMounted(() => {
             <td>{{ Array.isArray(value) ? value.join(', ') : value }}</td>
           </tr>
         </table>
+        <SubmissionFiles
+          v-if="detail.files && detail.files.length"
+          :form-id="detail.form?.id || detail.form_id"
+          :submission-id="detail.id"
+          :files="detail.files"
+          :labels="{}"
+        />
         <div class="muted small" style="margin-top:12px">
           <div><strong>Origine:</strong> {{ detail.source_url || '—' }}</div>
           <div><strong>IP:</strong> {{ detail.ip || '—' }}</div>

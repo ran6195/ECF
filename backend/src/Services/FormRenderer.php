@@ -7,7 +7,9 @@ namespace Ecf\Services;
 use Ecf\Models\Form;
 use Ecf\Models\FormField;
 use Ecf\Support\FieldIcons;
+use Ecf\Support\FileTypes;
 use Ecf\Support\GoogleFonts;
+use Ecf\Support\MiniMarkdown;
 
 /**
  * Genera l'HTML del form (fragment + <style> inline) a partire da form_fields.
@@ -23,10 +25,7 @@ final class FormRenderer
 
     public function render(Form $form): string
     {
-        $fieldsHtml = '';
-        foreach ($form->fields as $field) {
-            $fieldsHtml .= $this->renderField($field);
-        }
+        $fieldsHtml = $this->renderFields($form);
 
         $theme = $form->theme();
         $honeypot = $this->renderHoneypot();
@@ -66,6 +65,56 @@ final class FormRenderer
         HTML;
     }
 
+    /**
+     * Campi in ordine. Un blocco "section" apre un contenitore .ecf-section che
+     * raccoglie tutti i campi successivi fino alla sezione seguente: i campi
+     * prima della prima sezione restano figli diretti di .ecf-fields, quindi
+     * l'HTML dei form senza sezioni è identico a prima.
+     */
+    private function renderFields(Form $form): string
+    {
+        $html = '';
+        $open = false;
+
+        foreach ($form->fields as $field) {
+            if ($field->type === 'section') {
+                if ($open) {
+                    $html .= "      </div>\n";
+                }
+                $html .= $this->openSection($field);
+                $open = true;
+                continue;
+            }
+            $html .= $this->renderField($field);
+        }
+
+        if ($open) {
+            $html .= "      </div>\n";
+        }
+
+        return $html;
+    }
+
+    private function openSection(FormField $field): string
+    {
+        $id = 'ecf-' . $this->e($field->key);
+        $title = trim((string) $field->label);
+        $text = MiniMarkdown::toHtml($field->content);
+
+        $titleHtml = $title !== '' ? sprintf('<h4 class="ecf-section-title" id="%s">%s</h4>', $id, $this->e($title)) : '';
+        $textHtml = $text !== '' ? '<div class="ecf-section-text">' . $text . '</div>' : '';
+        $labelled = $title !== '' ? sprintf(' role="group" aria-labelledby="%s"', $id) : '';
+
+        return sprintf(
+            "      <div class=\"ecf-section ecf-section-%s\" data-ecf-section=\"%s\"%s>\n        %s%s\n",
+            $this->e($field->key),
+            $this->e($field->key),
+            $labelled,
+            $titleHtml,
+            $textHtml
+        );
+    }
+
     private function renderField(FormField $field): string
     {
         // La checkbox privacy ha un markup dedicato (label composta da testo + link):
@@ -87,6 +136,7 @@ final class FormRenderer
             'radio' => $this->radioGroup($field, $id),
             'checkbox' => $this->checkboxGroup($field, $id),
             'hidden' => $this->hidden($field),
+            'file' => $this->fileInput($field, $id, $requiredAttr),
             default => $this->input($field, $id, $requiredAttr),
         };
         $control = $this->wrapWithIcon($control, $field);
@@ -96,12 +146,18 @@ final class FormRenderer
             return $control . "\n";
         }
 
+        [$help, $helpId] = $this->helpParts($field, $id);
+        if ($helpId !== '' && !in_array($field->type, ['radio', 'checkbox'], true)) {
+            $control = $this->describedBy($control, $id, $helpId);
+        }
+
         // I gruppi radio/checkbox usano <fieldset> con <legend> al posto di <label>.
         if (in_array($field->type, ['radio', 'checkbox'], true)) {
             return <<<HTML
-                  <fieldset class="ecf-field ecf-field-{$this->e($field->type)}">
+                  <fieldset class="ecf-field ecf-field-{$this->e($field->type)}"{$this->describedByAttr($helpId)}>
                     <legend class="ecf-label">{$label}{$required}</legend>
                     {$control}
+                    {$help}
                   </fieldset>
 
             HTML;
@@ -116,11 +172,15 @@ final class FormRenderer
         if ($field->type === 'date' && !empty(($field->validation ?? [])['exclude_weekends'])) {
             $hint = '<p class="ecf-field-hint">Sabato e domenica non disponibili.</p>';
         }
+        if ($field->type === 'file') {
+            $hint = '<p class="ecf-field-hint">' . $this->e($this->fileHint($field)) . '</p>';
+        }
 
         return <<<HTML
                   <div class="ecf-field ecf-field-{$this->e($field->type)}">
                     <label class="ecf-label" for="{$id}">{$label}{$required}</label>
                     {$control}
+                    {$help}
                     {$hint}
                   </div>
 
@@ -129,10 +189,14 @@ final class FormRenderer
 
     private function input(FormField $field, string $id, string $requiredAttr): string
     {
-        $type = in_array($field->type, ['text', 'email', 'number', 'date'], true) ? $field->type : 'text';
+        $type = in_array($field->type, ['text', 'email', 'number', 'date', 'tel'], true) ? $field->type : 'text';
         $placeholder = $field->placeholder ? ' placeholder="' . $this->e($field->placeholder) . '"' : '';
         $attrs = $this->validationAttrs($field);
         $dateAttrs = $type === 'date' ? $this->dateConstraintAttrs($field) : '';
+        if ($type === 'tel') {
+            // Tastierino telefonico su mobile e suggerimento del numero salvato.
+            $dateAttrs = ' inputmode="tel" autocomplete="tel"';
+        }
 
         return sprintf(
             '<input class="ecf-input" type="%s" id="%s" name="%s"%s%s%s%s>',
@@ -143,6 +207,45 @@ final class FormRenderer
             $requiredAttr,
             $attrs,
             $dateAttrs
+        );
+    }
+
+    /**
+     * Campo file: name senza "[]" (embed.js aggiunge le parentesi nel FormData
+     * quando servono), così renderErrors() trova il campo con lo stesso
+     * selettore [name="key"] degli altri tipi. I data-attribute servono solo
+     * alla validazione UX in embed.js; l'autorità resta FormValidator.
+     */
+    private function fileInput(FormField $field, string $id, string $requiredAttr): string
+    {
+        $rules = $field->validation ?? [];
+        $accept = FileTypes::acceptFor($rules);
+        $maxFiles = FileTypes::maxFilesFor($rules);
+
+        return sprintf(
+            '<input class="ecf-input ecf-file" type="file" id="%s" name="%s" accept="%s" data-ecf-max-files="%d" data-ecf-max-bytes="%d" data-ecf-accept="%s"%s%s>',
+            $id,
+            $this->e($field->key),
+            $this->e(FileTypes::htmlAccept($accept)),
+            $maxFiles,
+            FileTypes::MAX_FILE_BYTES,
+            $this->e(implode(',', $accept)),
+            $maxFiles > 1 ? ' multiple' : '',
+            $requiredAttr
+        );
+    }
+
+    private function fileHint(FormField $field): string
+    {
+        $rules = $field->validation ?? [];
+        $maxFiles = FileTypes::maxFilesFor($rules);
+        $count = $maxFiles > 1 ? "Fino a {$maxFiles} file" : 'Un file';
+
+        return sprintf(
+            '%s · %s · max %s ciascuno',
+            $count,
+            FileTypes::labels(FileTypes::acceptFor($rules)),
+            FileTypes::humanSize(FileTypes::MAX_FILE_BYTES)
         );
     }
 
@@ -163,6 +266,12 @@ final class FormRenderer
         }
         if (!empty($rules['exclude_weekends'])) {
             $attrs .= ' data-ecf-exclude-weekends="1"';
+        }
+        // Date collegate: embed.js aggiorna min/max in base al valore dell'altro campo.
+        foreach (['min_field' => 'data-ecf-min-field', 'max_field' => 'data-ecf-max-field'] as $rule => $attr) {
+            if (!empty($rules[$rule]) && is_string($rules[$rule])) {
+                $attrs .= ' ' . $attr . '="' . $this->e($rules[$rule]) . '"';
+            }
         }
 
         return $attrs;
@@ -260,10 +369,16 @@ final class FormRenderer
 
     private function hidden(FormField $field): string
     {
+        // data-ecf-auto: embed.js compila il valore dalla pagina ospite (referrer,
+        // URL, UTM…); il value statico resta come ripiego se la sorgente è vuota.
+        $auto = (string) (($field->validation ?? [])['auto'] ?? '');
+        $autoAttr = in_array($auto, FormField::AUTO_SOURCES, true) ? ' data-ecf-auto="' . $this->e($auto) . '"' : '';
+
         return sprintf(
-            '<input type="hidden" name="%s" value="%s">',
+            '<input type="hidden" name="%s" value="%s"%s>',
             $this->e($field->key),
-            $this->e((string) ($field->placeholder ?? ''))
+            $this->e((string) ($field->placeholder ?? '')),
+            $autoAttr
         );
     }
 
@@ -275,7 +390,7 @@ final class FormRenderer
      */
     private function wrapWithIcon(string $control, FormField $field): string
     {
-        $supportsIcon = in_array($field->type, ['text', 'email', 'number', 'date', 'select', 'time_slot'], true);
+        $supportsIcon = in_array($field->type, ['text', 'email', 'tel', 'number', 'date', 'select', 'time_slot'], true);
         $icon = (string) (($field->validation ?? [])['icon'] ?? '');
 
         if (!$supportsIcon || $icon === '' || !FieldIcons::isValid($icon)) {
@@ -285,6 +400,40 @@ final class FormRenderer
         return '<div class="ecf-input-wrap">' . FieldIcons::svg($icon) . $control . '</div>';
     }
 
+    /**
+     * Testo di aiuto sotto il controllo: testo semplice (escapato), collegato al
+     * controllo con aria-describedby così gli screen reader lo leggono insieme
+     * alla label. Restituisce [html, id] oppure ['', ''] se assente.
+     *
+     * @return array{0: string, 1: string}
+     */
+    private function helpParts(FormField $field, string $id): array
+    {
+        $text = trim((string) ($field->help ?? ''));
+        if ($text === '') {
+            return ['', ''];
+        }
+        $helpId = $id . '-help';
+
+        return ['<p class="ecf-field-help" id="' . $helpId . '">' . $this->e($text) . '</p>', $helpId];
+    }
+
+    /** Aggiunge aria-describedby al solo elemento con id="$id" (input/select/textarea/checkbox). */
+    private function describedBy(string $control, string $id, string $helpId): string
+    {
+        $needle = ' id="' . $id . '"';
+        $pos = strpos($control, $needle);
+
+        return $pos === false
+            ? $control
+            : substr_replace($control, $needle . ' aria-describedby="' . $helpId . '"', $pos, strlen($needle));
+    }
+
+    private function describedByAttr(string $helpId): string
+    {
+        return $helpId === '' ? '' : ' aria-describedby="' . $helpId . '"';
+    }
+
     private function renderPrivacyConsent(FormField $field): string
     {
         $id = 'ecf-' . $this->e($field->key);
@@ -292,17 +441,20 @@ final class FormRenderer
         $rules = $field->validation ?? [];
         $linkUrl = $this->e((string) ($rules['link_url'] ?? ''));
         $linkText = $this->e((string) ($rules['link_text'] ?? 'informativa sulla privacy'));
+        [$help, $helpId] = $this->helpParts($field, $id);
 
         return sprintf(
             '<div class="ecf-field ecf-field-privacy_consent"><label class="ecf-option" for="%s">'
-            . '<input type="checkbox" id="%s" name="%s" value="1" required> '
-            . '<span>%s <a href="%s" target="_blank" rel="noopener noreferrer">%s</a></span></label></div>',
+            . '<input type="checkbox" id="%s" name="%s" value="1" required%s> '
+            . '<span>%s <a href="%s" target="_blank" rel="noopener noreferrer">%s</a></span></label>%s</div>',
             $id,
             $id,
             $this->e($field->key),
+            $this->describedByAttr($helpId),
             $label,
             $linkUrl,
-            $linkText
+            $linkText,
+            $help
         );
     }
 
@@ -409,12 +561,33 @@ final class FormRenderer
           .ecf-title { margin: 0 0 4px; font-size: 1.25rem; font-weight: 700; color: var(--ecf-text); }
           .ecf-desc { margin: 0 0 16px; color: #6b7280; font-size: .925rem; }
           .ecf-fields { display: flex; flex-direction: column; gap: 16px; }
+          .ecf-section { display: flex; flex-direction: column; gap: 16px; padding-top: 16px; border-top: 1px solid var(--ecf-border); }
+          .ecf-fields > .ecf-section:first-child { padding-top: 0; border-top: 0; }
+          .ecf-section-title { margin: 0; font-size: 1.05rem; font-weight: 700; color: var(--ecf-text); }
+          .ecf-section-text { margin-top: -8px; color: #6b7280; font-size: .9rem; }
+          .ecf-section-text p, .ecf-section-text ul { margin: 0 0 8px; }
+          .ecf-section-text ul { padding-left: 20px; }
+          .ecf-section-text > :last-child { margin-bottom: 0; }
+          .ecf-section-text a { color: var(--ecf-primary); }
           .ecf-field { display: flex; flex-direction: column; gap: 6px; border: 0; padding: 0; margin: 0; }
           .ecf-label { font-weight: 600; font-size: .9rem; color: var(--ecf-text); }
           .ecf-req { color: #dc2626; }
           .ecf-input { width: 100%; padding: 10px 12px; font-family: inherit; font-size: .95rem; border: 1px solid var(--ecf-border); border-radius: var(--ecf-radius); background: var(--ecf-bg); color: var(--ecf-text); transition: border-color .15s, box-shadow .15s; }
           .ecf-input:focus { outline: none; border-color: var(--ecf-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ecf-primary) 22%, transparent); }
           .ecf-textarea { resize: vertical; min-height: 96px; }
+          .ecf-file { padding: 8px; cursor: pointer; }
+          .ecf-file-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+          .ecf-file-list[hidden] { display: none; }
+          .ecf-file-item { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border: 1px solid var(--ecf-border); border-radius: var(--ecf-radius); background: var(--ecf-bg); }
+          .ecf-file-thumb { width: 44px; height: 44px; object-fit: cover; border-radius: 4px; flex: none; background: #f3f4f6; }
+          .ecf-file-icon { position: relative; width: 44px; height: 44px; flex: none; display: flex; align-items: center; justify-content: center; border-radius: 4px; background: #f3f4f6; color: #6b7280; }
+          .ecf-file-ext { position: absolute; bottom: 3px; font-size: 9px; font-weight: 700; letter-spacing: .02em; color: var(--ecf-primary); }
+          .ecf-file-info { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+          .ecf-file-name { font-size: .88rem; color: var(--ecf-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+          .ecf-file-size { font-size: .78rem; color: #6b7280; }
+          .ecf-file-remove { appearance: none; border: 0; background: transparent; color: #6b7280; font-size: 1.3rem; line-height: 1; width: 32px; height: 32px; border-radius: 50%; cursor: pointer; flex: none; }
+          .ecf-file-remove:hover, .ecf-file-remove:focus-visible { background: #fee2e2; color: #b91c1c; }
+          .ecf-file::file-selector-button { margin-right: 10px; padding: 6px 12px; border: 1px solid var(--ecf-border); border-radius: var(--ecf-radius); background: var(--ecf-bg); color: var(--ecf-text); font-family: inherit; cursor: pointer; }
           .ecf-input-wrap { position: relative; }
           .ecf-input-wrap .ecf-input { padding-left: 40px; }
           .ecf-input-icon { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); width: 18px; height: 18px; color: var(--ecf-border); pointer-events: none; }
@@ -433,7 +606,8 @@ final class FormRenderer
           .ecf-message.is-error { background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; }
           .ecf-input.is-invalid { border-color: #dc2626; }
           .ecf-field-error { color: #dc2626; font-size: .82rem; margin: 0; }
-          .ecf-field-hint { color: #6b7280; font-size: .82rem; margin: 2px 0 0; }{$customBlock}
+          .ecf-field-hint { color: #6b7280; font-size: .82rem; margin: 2px 0 0; }
+          .ecf-field-help { color: #6b7280; font-size: .82rem; line-height: 1.4; margin: 2px 0 0; }{$customBlock}
         </style>
         CSS;
     }

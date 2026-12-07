@@ -30,6 +30,8 @@ function payload() {
       placeholder: f.placeholder || null,
       options: Array.isArray(f.options) && f.options.length ? f.options : null,
       validation: f.validation && Object.keys(f.validation).length ? f.validation : null,
+      content: f.type === 'section' ? f.content || null : null,
+      help: ['section', 'hidden'].includes(f.type) ? null : (f.help || '').trim() || null,
       sort_order: i,
     })),
   }

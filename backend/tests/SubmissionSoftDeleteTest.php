@@ -106,6 +106,31 @@ final class SubmissionSoftDeleteTest extends TestCase
             $t->unsignedBigInteger('deleted_by')->nullable();
         });
 
+
+        $schema->create('submission_files', function (Blueprint $t) {
+
+            $t->id();
+
+            $t->unsignedBigInteger('submission_id');
+
+            $t->unsignedBigInteger('form_id');
+
+            $t->string('field_key', 100);
+
+            $t->string('original_name', 190);
+
+            $t->string('stored_path', 255);
+
+            $t->string('mime', 100);
+
+            $t->unsignedInteger('size');
+
+            $t->string('sha256', 64);
+
+            $t->timestamp('created_at')->nullable();
+
+        });
+
         $schema->create('audit_logs', function (Blueprint $t) {
             $t->id();
             $t->string('created_at', 26);

@@ -10,6 +10,7 @@ use Ecf\Models\Form;
 use Ecf\Models\Submission;
 use Ecf\Services\ApiSchemaService;
 use Ecf\Services\Auditor;
+use Ecf\Services\FileStorage;
 use Ecf\Services\FormDefinitionService;
 use Ecf\Services\FormRenderer;
 use Ecf\Support\Env;
@@ -368,6 +369,8 @@ final class ApiV1Controller
         $id = $form->id;
         $uuid = $form->uuid;
         $form->delete();
+        // Il CASCADE del DB rimuove i record submission_files, non i file su disco.
+        (new FileStorage())->deleteFormFiles((int) $id);
 
         return Response::success($response, ['id' => $id, 'uuid' => $uuid], 'Form eliminato.');
     }
@@ -387,6 +390,7 @@ final class ApiV1Controller
 
         $total = $form->submissions()->count();
         $items = $form->submissions()
+            ->with('files')
             ->orderByDesc('id')
             ->forPage($page, $perPage)
             ->get()
@@ -401,6 +405,7 @@ final class ApiV1Controller
                 'notify_error' => $s->notify_error,
                 'autoresponder_sent_at' => optional($s->autoresponder_sent_at)->toIso8601String(),
                 'autoresponder_error' => $s->autoresponder_error,
+                'files' => FileStorage::apiFiles($s),
                 'created_at' => optional($s->created_at)->toIso8601String(),
             ])
             ->values();

@@ -7,6 +7,7 @@ namespace Ecf\Services;
 use Ecf\Models\Form;
 use Ecf\Models\Submission;
 use Ecf\Support\Env;
+use Ecf\Support\FileTypes;
 
 /**
  * Costruisce e invia le email legate a un form:
@@ -44,11 +45,37 @@ final class NotificationService
             ? $submission->created_at->format('d/m/Y H:i')
             : date('d/m/Y H:i');
 
+        // File caricati: allegati se in totale stanno sotto la soglia, altrimenti
+        // link firmati a scadenza (email troppo pesanti finiscono in spam o
+        // vengono rifiutate dai server di posta).
+        $files = $submission->exists ? $submission->files()->get() : collect();
+        $totalBytes = (int) $files->sum('size');
+        $attach = $totalBytes <= FileTypes::EMAIL_ATTACH_MAX_BYTES;
+        $storage = new FileStorage();
+
+        $fileInfo = [];
+        $attachments = [];
+        foreach ($files as $file) {
+            $fileInfo[] = [
+                'field_key' => $file->field_key,
+                'name' => $file->original_name,
+                'url' => $attach ? null : FileStorage::signedUrl($file),
+            ];
+            if ($attach) {
+                $attachments[] = [
+                    'path' => $storage->absolutePath($file->stored_path),
+                    'name' => $file->original_name,
+                    'mime' => $file->mime,
+                ];
+            }
+        }
+
         $message = $this->buildNotification(
             $form,
             is_array($submission->payload) ? $submission->payload : [],
             $submission->source_url,
-            $submittedAt
+            $submittedAt,
+            $fileInfo
         );
 
         $this->mailer->send(
@@ -56,7 +83,8 @@ final class NotificationService
             $message['subject'],
             $message['html'],
             $message['text'],
-            $message['reply_to']
+            $message['reply_to'],
+            $attachments
         );
     }
 
@@ -123,14 +151,19 @@ final class NotificationService
      * Costruisce oggetto, corpo HTML/testo e Reply-To per la notifica.
      *
      * @param array<string, mixed> $payload
+     * @param array<int, array{field_key: string, name: string, url: ?string}> $files
+     *        file della submission; con url valorizzato vengono resi come link
+     *        (modalità "link firmati"), altrimenti si intendono allegati.
      * @return array{subject: string, html: string, text: string, reply_to: ?string}
      */
     public function buildNotification(
         Form $form,
         array $payload,
         ?string $sourceUrl = null,
-        ?string $submittedAt = null
+        ?string $submittedAt = null,
+        array $files = []
     ): array {
+        $payload = $this->displayPayload($form, $payload);
         $subjectTpl = is_string($form->notify_subject) && trim($form->notify_subject) !== ''
             ? $form->notify_subject
             : self::DEFAULT_NOTIFY_SUBJECT;
@@ -145,11 +178,22 @@ final class NotificationService
             }
         }
 
-        $tableHtml = $this->renderSummaryTableHtml($form, $payload);
-        $summaryText = $this->renderSummaryText($form, $payload);
+        $tableHtml = $this->renderSummaryTableHtml($form, $payload, $files);
+        $summaryText = $this->renderSummaryText($form, $payload, $files);
 
         $metaPartsHtml = [];
         $metaPartsText = [];
+        if ($files !== []) {
+            $linked = array_filter($files, static fn (array $f) => !empty($f['url']));
+            if ($linked !== []) {
+                $until = date('d/m/Y', time() + FileStorage::SIGNED_LINK_TTL);
+                $metaPartsHtml[] = '<strong>File:</strong> ' . $this->e("scaricabili dai link sopra fino al {$until}, poi dal pannello ECF");
+                $metaPartsText[] = "File: scaricabili dai link sopra fino al {$until}, poi dal pannello ECF";
+            } else {
+                $metaPartsHtml[] = '<strong>File:</strong> ' . $this->e(count($files) . ' allegati a questa email');
+                $metaPartsText[] = 'File: ' . count($files) . ' allegati a questa email';
+            }
+        }
         if ($submittedAt !== null && $submittedAt !== '') {
             $metaPartsHtml[] = '<strong>Data:</strong> ' . $this->e($submittedAt);
             $metaPartsText[] = 'Data: ' . $submittedAt;
@@ -189,6 +233,7 @@ final class NotificationService
      */
     public function buildAutoresponder(Form $form, array $payload): array
     {
+        $payload = $this->displayPayload($form, $payload);
         $emailKey = is_string($form->autoresponder_email_field) ? trim($form->autoresponder_email_field) : '';
         $rawEmail = $emailKey !== '' ? $this->lookupPayloadValue($payload, $emailKey) : null;
         $to = is_string($rawEmail) ? trim($rawEmail) : '';
@@ -245,6 +290,26 @@ final class NotificationService
      *
      * @param array<string, mixed> $payload
      */
+    /**
+     * Solo per le email: le date (salvate e esportate in ISO YYYY-MM-DD) sono
+     * mostrate nel formato italiano GG/MM/AAAA, sia nel riepilogo sia nei segnaposto.
+     *
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    private function displayPayload(Form $form, array $payload): array
+    {
+        foreach ($form->fields as $field) {
+            $value = $payload[$field->key] ?? null;
+            if ($field->type === 'date' && is_string($value)
+                && preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $value, $m) === 1) {
+                $payload[$field->key] = "{$m[3]}/{$m[2]}/{$m[1]}";
+            }
+        }
+
+        return $payload;
+    }
+
     private function interpolate(string $template, Form $form, array $payload, bool $escapeHtml): string
     {
         // Indice normalizzato delle chiavi del payload (case-insensitive + slug).
@@ -357,9 +422,10 @@ final class NotificationService
 
     /**
      * @param array<string, mixed> $payload
-     * @return array<int, array{label: string, value: string}>
+     * @param array<int, array{field_key: string, name: string, url: ?string}> $files
+     * @return array<int, array{label: string, value: string, links?: array<int, array{name: string, url: string}>}>
      */
-    private function summaryRows(Form $form, array $payload): array
+    private function summaryRows(Form $form, array $payload, array $files = []): array
     {
         $rows = [];
         $seen = [];
@@ -367,13 +433,28 @@ final class NotificationService
         foreach ($form->fields as $field) {
             $key = $field->key;
             $seen[$key] = true;
+            if (!$field->isInput()) {
+                continue; // le sezioni non compaiono nel riepilogo
+            }
             $raw = $payload[$key] ?? '';
             if ($field->type === 'privacy_consent') {
                 $formatted = !empty($raw) ? 'Accettata' : 'Non accettata';
             } else {
                 $formatted = $this->formatValue($raw);
             }
-            $rows[] = ['label' => $field->label ?: $key, 'value' => $formatted];
+            $row = ['label' => $field->label ?: $key, 'value' => $formatted];
+            if ($field->type === 'file') {
+                $links = [];
+                foreach ($files as $f) {
+                    if (($f['field_key'] ?? null) === $key && !empty($f['url'])) {
+                        $links[] = ['name' => (string) $f['name'], 'url' => (string) $f['url']];
+                    }
+                }
+                if ($links !== []) {
+                    $row['links'] = $links;
+                }
+            }
+            $rows[] = $row;
         }
 
         // Eventuali chiavi residue nel payload non più presenti nei campi correnti.
@@ -387,15 +468,25 @@ final class NotificationService
         return $rows;
     }
 
-    /** @param array<string, mixed> $payload */
-    private function renderSummaryTableHtml(Form $form, array $payload): string
+    /**
+     * @param array<string, mixed> $payload
+     * @param array<int, array{field_key: string, name: string, url: ?string}> $files
+     */
+    private function renderSummaryTableHtml(Form $form, array $payload, array $files = []): string
     {
         $rowsHtml = '';
-        foreach ($this->summaryRows($form, $payload) as $row) {
+        foreach ($this->summaryRows($form, $payload, $files) as $row) {
             $labelEsc = $this->e($row['label']);
-            $valEsc = $row['value'] !== ''
-                ? nl2br($this->e($row['value']), false)
-                : '<span style="color:#9ca3af;">—</span>';
+            if (!empty($row['links'])) {
+                $valEsc = implode('<br>', array_map(
+                    fn (array $l) => '<a href="' . $this->e($l['url']) . '" style="color:#4f46e5;">' . $this->e($l['name']) . '</a>',
+                    $row['links']
+                ));
+            } else {
+                $valEsc = $row['value'] !== ''
+                    ? nl2br($this->e($row['value']), false)
+                    : '<span style="color:#9ca3af;">—</span>';
+            }
             $rowsHtml .= <<<HTML
               <tr>
                 <th align="left" valign="top" style="padding:10px 12px;border-bottom:1px solid #e5e7eb;background:#f9fafb;color:#374151;font-size:13px;font-weight:600;width:34%;">{$labelEsc}</th>
@@ -409,12 +500,18 @@ final class NotificationService
             . '</table>';
     }
 
-    /** @param array<string, mixed> $payload */
-    private function renderSummaryText(Form $form, array $payload): string
+    /**
+     * @param array<string, mixed> $payload
+     * @param array<int, array{field_key: string, name: string, url: ?string}> $files
+     */
+    private function renderSummaryText(Form $form, array $payload, array $files = []): string
     {
         $lines = [];
-        foreach ($this->summaryRows($form, $payload) as $row) {
+        foreach ($this->summaryRows($form, $payload, $files) as $row) {
             $val = $row['value'] !== '' ? $row['value'] : '—';
+            if (!empty($row['links'])) {
+                $val = implode("\n  ", array_map(static fn (array $l) => $l['name'] . ' — ' . $l['url'], $row['links']));
+            }
             $lines[] = $row['label'] . ': ' . $val;
         }
 

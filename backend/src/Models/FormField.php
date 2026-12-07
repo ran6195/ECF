@@ -18,6 +18,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property string|null $placeholder
  * @property array|null $options
  * @property array|null $validation
+ * @property string|null $content testo del blocco "section" (mini-markdown)
+ * @property string|null $help testo di aiuto sotto il controllo (testo semplice)
  * @property int $sort_order
  */
 class FormField extends Model
@@ -35,6 +37,8 @@ class FormField extends Model
         'placeholder',
         'options',
         'validation',
+        'content',
+        'help',
         'sort_order',
     ];
 
@@ -44,6 +48,37 @@ class FormField extends Model
         'validation' => 'array',
         'sort_order' => 'integer',
     ];
+
+    /**
+     * Tipi che non raccolgono dati (solo presentazione): esclusi da
+     * validazione, payload, riepilogo email, colonne submission, CSV, Brevo.
+     */
+    public const NON_INPUT_TYPES = ['section'];
+
+    /** Lunghezza massima del testo di un blocco section. */
+    public const CONTENT_MAX_LENGTH = 5000;
+
+    /** Lunghezza massima del testo di aiuto (colonna VARCHAR(500)). */
+    public const HELP_MAX_LENGTH = 500;
+
+    /**
+     * Sorgenti di compilazione automatica dei campi hidden (validation.auto),
+     * lette da embed.js nella pagina ospite: referrer = document.referrer,
+     * page_url/page_title = pagina corrente, utm_* / gclid / fbclid = query string corrente.
+     */
+    public const AUTO_SOURCES = [
+        'page_url', 'page_title', 'referrer',
+        'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content',
+        'gclid', 'fbclid',
+    ];
+
+    /** Lunghezza massima salvata per un valore compilato automaticamente. */
+    public const AUTO_MAX_LENGTH = 1000;
+
+    public function isInput(): bool
+    {
+        return !in_array($this->type, self::NON_INPUT_TYPES, true);
+    }
 
     public function form(): BelongsTo
     {

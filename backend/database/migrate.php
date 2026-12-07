@@ -30,7 +30,7 @@ $fresh = in_array('--fresh', $argv ?? [], true);
 if ($fresh) {
     echo "Modalità --fresh: elimino le tabelle esistenti...\n";
     $schema->disableForeignKeyConstraints();
-    foreach (['audit_logs', 'password_tokens', 'api_idempotency_keys', 'api_keys', 'brevo_attributes', 'submissions', 'form_fields', 'forms', 'users'] as $table) {
+    foreach (['audit_logs', 'password_tokens', 'api_idempotency_keys', 'api_keys', 'brevo_attributes', 'submission_files', 'submissions', 'form_fields', 'forms', 'users'] as $table) {
         $schema->dropIfExists($table);
     }
     $schema->enableForeignKeyConstraints();
@@ -129,6 +129,7 @@ if (!$schema->hasTable('forms')) {
         $t->unsignedSmallInteger('spam_alert_window_minutes')->default(60);
         $t->unsignedSmallInteger('spam_alert_cooldown_minutes')->default(60);
         $t->json('spam_alert_recipients')->nullable();
+        $t->unsignedSmallInteger('file_retention_months')->nullable();
         $t->enum('status', ['draft', 'active', 'disabled'])->default('draft');
         $t->timestamps();
     });
@@ -199,6 +200,15 @@ if ($schema->hasTable('forms') && !$schema->hasColumn('forms', 'spam_alert_enabl
     echo "Aggiunte colonne: forms.spam_alert_*\n";
 }
 
+// --- forms.file_retention_months (per installazioni preesistenti) ---
+// NULL = i file caricati restano finché esiste la submission/il form.
+if ($schema->hasTable('forms') && !$schema->hasColumn('forms', 'file_retention_months')) {
+    $schema->table('forms', function (Blueprint $t) {
+        $t->unsignedSmallInteger('file_retention_months')->nullable()->after('spam_alert_recipients');
+    });
+    echo "Aggiunta colonna: forms.file_retention_months\n";
+}
+
 // --- form_fields ---
 if (!$schema->hasTable('form_fields')) {
     $schema->create('form_fields', function (Blueprint $t) {
@@ -206,11 +216,13 @@ if (!$schema->hasTable('form_fields')) {
         $t->unsignedBigInteger('form_id');
         $t->string('key', 100);
         $t->string('label', 190);
-        $t->enum('type', ['text', 'email', 'textarea', 'number', 'select', 'radio', 'checkbox', 'date', 'hidden', 'privacy_consent', 'time_slot']);
+        $t->enum('type', ['text', 'email', 'textarea', 'number', 'select', 'radio', 'checkbox', 'date', 'hidden', 'privacy_consent', 'time_slot', 'file', 'section', 'tel']);
         $t->boolean('required')->default(false);
         $t->string('placeholder', 190)->nullable();
         $t->json('options')->nullable();
         $t->json('validation')->nullable();
+        $t->text('content')->nullable();
+        $t->string('help', 500)->nullable();
         $t->integer('sort_order')->default(0);
         $t->timestamps();
 
@@ -225,8 +237,24 @@ if (!$schema->hasTable('form_fields')) {
 if ($schema->hasTable('form_fields')) {
     Capsule::statement(
         "ALTER TABLE form_fields MODIFY COLUMN type "
-        . "ENUM('text','email','textarea','number','select','radio','checkbox','date','hidden','privacy_consent','time_slot') NOT NULL"
+        . "ENUM('text','email','textarea','number','select','radio','checkbox','date','hidden','privacy_consent','time_slot','file','section','tel') NOT NULL"
     );
+}
+
+// --- form_fields.content: testo dei blocchi "section" (mini-markdown) ---
+if ($schema->hasTable('form_fields') && !$schema->hasColumn('form_fields', 'content')) {
+    $schema->table('form_fields', function (Blueprint $t) {
+        $t->text('content')->nullable()->after('validation');
+    });
+    echo "Aggiunta colonna: form_fields.content\n";
+}
+
+// --- form_fields.help: testo di aiuto mostrato sotto il controllo (testo semplice) ---
+if ($schema->hasTable('form_fields') && !$schema->hasColumn('form_fields', 'help')) {
+    $schema->table('form_fields', function (Blueprint $t) {
+        $t->string('help', 500)->nullable()->after('content');
+    });
+    echo "Aggiunta colonna: form_fields.help\n";
 }
 
 // --- submissions ---
@@ -295,6 +323,30 @@ if ($schema->hasTable('submissions') && !$schema->hasColumn('submissions', 'dele
         $t->foreign('deleted_by')->references('id')->on('users')->onDelete('set null');
     });
     echo "Aggiunte colonne: submissions.deleted_at, deleted_by\n";
+}
+
+// --- submission_files: file caricati dai campi di tipo "file" ---
+// Il binario sta su disco (storage/uploads, fuori dalla webroot); qui solo i
+// metadati. form_id è denormalizzato per la pulizia per-form (retention,
+// cancellazione form) senza join sulle submission.
+if (!$schema->hasTable('submission_files')) {
+    $schema->create('submission_files', function (Blueprint $t) {
+        $t->bigIncrements('id');
+        $t->unsignedBigInteger('submission_id');
+        $t->unsignedBigInteger('form_id');
+        $t->string('field_key', 100);
+        $t->string('original_name', 190);
+        $t->string('stored_path', 255);
+        $t->string('mime', 100);
+        $t->unsignedInteger('size');
+        $t->char('sha256', 64);
+        $t->timestamp('created_at')->useCurrent();
+
+        $t->index(['form_id', 'created_at'], 'submission_files_form_created_index');
+        $t->foreign('submission_id')->references('id')->on('submissions')->onDelete('cascade');
+        $t->foreign('form_id')->references('id')->on('forms')->onDelete('cascade');
+    });
+    echo "Creata tabella: submission_files\n";
 }
 
 // --- brevo_attributes ---

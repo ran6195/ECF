@@ -32,7 +32,7 @@ export const FIELD_ICONS = {
 // Tipi di campo che supportano un'icona: solo controlli a riga singola
 // (niente textarea, niente gruppi radio/checkbox). Deve combaciare con
 // FormRenderer::wrapWithIcon() lato backend.
-export const ICON_SUPPORTED_TYPES = ['text', 'email', 'number', 'date', 'select', 'time_slot']
+export const ICON_SUPPORTED_TYPES = ['text', 'email', 'tel', 'number', 'date', 'select', 'time_slot']
 
 export function isValidFieldIcon(name) {
   return Object.prototype.hasOwnProperty.call(FIELD_ICONS, name)

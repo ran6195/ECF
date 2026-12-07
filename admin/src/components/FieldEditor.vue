@@ -8,12 +8,15 @@ const props = defineProps({
   field: { type: Object, required: true },
   index: { type: Number, required: true },
   expanded: { type: Boolean, default: true },
+  // Altri campi data del form ({ key, label }), per le date collegate.
+  dateFields: { type: Array, default: () => [] },
 })
 const emit = defineEmits(['remove', 'toggle'])
 
 const TYPES = [
   { value: 'text', label: 'Testo' },
   { value: 'email', label: 'Email' },
+  { value: 'tel', label: 'Telefono' },
   { value: 'textarea', label: 'Testo lungo' },
   { value: 'number', label: 'Numero' },
   { value: 'select', label: 'Menu a tendina' },
@@ -23,7 +26,24 @@ const TYPES = [
   { value: 'hidden', label: 'Nascosto' },
   { value: 'privacy_consent', label: 'Consenso privacy (obbligatorio)' },
   { value: 'time_slot', label: 'Fascia oraria' },
+  { value: 'file', label: 'Caricamento file' },
+  { value: 'section', label: 'Sezione (titolo e testo)' },
 ]
+
+// Formati ammessi per il tipo "file": devono combaciare con FileTypes::TYPES lato server.
+const FILE_FORMATS = [
+  { value: 'jpg', label: 'JPG' },
+  { value: 'png', label: 'PNG' },
+  { value: 'gif', label: 'GIF' },
+  { value: 'webp', label: 'WEBP' },
+  { value: 'pdf', label: 'PDF' },
+  { value: 'doc', label: 'Word (.doc)' },
+  { value: 'docx', label: 'Word (.docx)' },
+  { value: 'xls', label: 'Excel (.xls)' },
+  { value: 'xlsx', label: 'Excel (.xlsx)' },
+]
+const FILE_DEFAULT_ACCEPT = ['jpg', 'png', 'gif', 'webp', 'pdf']
+const FILE_MAX_FILES = 10
 
 const TIME_SLOT_STEPS = [15, 30]
 const TIME_SLOT_DEFAULTS = { start_time: '08:00', end_time: '17:00', step: 30 }
@@ -35,8 +55,52 @@ const isNumber = computed(() => props.field.type === 'number')
 const isPrivacyConsent = computed(() => props.field.type === 'privacy_consent')
 const isTimeSlot = computed(() => props.field.type === 'time_slot')
 const isDate = computed(() => props.field.type === 'date')
+const linkableDates = computed(() => props.dateFields.filter((f) => f.key !== props.field.key))
+function setLinkedDate(rule, value) {
+  ensureValidation()
+  if (value) props.field.validation[rule] = value
+  else delete props.field.validation[rule]
+}
 const hasPlaceholderOption = computed(() => ['select', 'time_slot'].includes(props.field.type))
 const hasIconOption = computed(() => ICON_SUPPORTED_TYPES.includes(props.field.type))
+const isFile = computed(() => props.field.type === 'file')
+const isSection = computed(() => props.field.type === 'section')
+const hasPlaceholder = computed(() => !['file', 'section'].includes(props.field.type))
+// Testo di aiuto sotto il controllo: non per sezioni (hanno già il testo) né campi nascosti.
+const isHidden = computed(() => props.field.type === 'hidden')
+const AUTO_SOURCES = [
+  { value: 'page_url', label: 'URL della pagina' },
+  { value: 'page_title', label: 'Titolo della pagina' },
+  { value: 'referrer', label: 'Pagina di provenienza (referrer)' },
+  { value: 'utm_source', label: 'utm_source' },
+  { value: 'utm_medium', label: 'utm_medium' },
+  { value: 'utm_campaign', label: 'utm_campaign' },
+  { value: 'utm_term', label: 'utm_term' },
+  { value: 'utm_content', label: 'utm_content' },
+  { value: 'gclid', label: 'gclid (Google Ads)' },
+  { value: 'fbclid', label: 'fbclid (Meta)' },
+]
+function setAuto(value) {
+  ensureValidation()
+  if (value) props.field.validation.auto = value
+  else delete props.field.validation.auto
+}
+const hasHelp = computed(() => !['section', 'hidden'].includes(props.field.type))
+const fileAccept = computed(() => {
+  const a = props.field.validation?.accept
+  return Array.isArray(a) && a.length ? a : FILE_DEFAULT_ACCEPT
+})
+
+function toggleFileFormat(value, checked) {
+  ensureValidation()
+  const next = new Set(fileAccept.value)
+  if (checked) next.add(value)
+  else next.delete(value)
+  // Almeno un formato: senza, il server tornerebbe ai default e l'admin
+  // vedrebbe un comportamento diverso da quello configurato.
+  if (next.size === 0) return
+  props.field.validation.accept = FILE_FORMATS.map((f) => f.value).filter((v) => next.has(v))
+}
 
 function setIcon(name) {
   ensureValidation()
@@ -90,10 +154,10 @@ function autoKey() {
       <div class="flex" style="min-width:0; gap:8px">
         <span class="drag-handle" title="Trascina per riordinare" @click.stop>⠿</span>
         <span class="field-idx">#{{ index + 1 }}</span>
-        <strong class="field-summary-label">{{ field.label || 'Campo senza titolo' }}</strong>
+        <strong class="field-summary-label">{{ field.label || (isSection ? 'Sezione senza titolo' : 'Campo senza titolo') }}</strong>
         <code v-if="field.key" class="field-summary-key">{{ field.key }}</code>
         <span class="badge info">{{ typeLabel }}</span>
-        <span v-if="field.required || isPrivacyConsent" class="badge active">Obbligatorio</span>
+        <span v-if="!isSection && !isHidden && (field.required || isPrivacyConsent)" class="badge active">Obbligatorio</span>
       </div>
       <div class="flex" style="gap:6px" @click.stop>
         <button class="btn small ghost" type="button" @click="emit('toggle')">
@@ -106,7 +170,7 @@ function autoKey() {
     <div v-show="expanded" class="field-body">
       <div class="grid-2">
         <div class="form-row">
-          <label class="field-label">Label</label>
+          <label class="field-label">{{ isSection ? 'Titolo della sezione' : 'Label' }}</label>
           <input v-model="field.label" @blur="autoKey" placeholder="Es. Nome completo" />
         </div>
         <div class="form-row">
@@ -115,16 +179,16 @@ function autoKey() {
         </div>
       </div>
 
-      <div :class="hasIconOption ? 'grid-3' : 'grid-2'">
+      <div :class="hasIconOption && hasPlaceholder ? 'grid-3' : 'grid-2'">
         <div class="form-row">
           <label class="field-label">Tipo</label>
           <select v-model="field.type">
             <option v-for="t in TYPES" :key="t.value" :value="t.value">{{ t.label }}</option>
           </select>
         </div>
-        <div class="form-row">
-          <label class="field-label">Placeholder</label>
-          <input v-model="field.placeholder" placeholder="Testo segnaposto" />
+        <div v-if="hasPlaceholder" class="form-row">
+          <label class="field-label">{{ isHidden ? 'Valore predefinito' : 'Placeholder' }}</label>
+          <input v-model="field.placeholder" :placeholder="isHidden ? 'Valore fisso o di ripiego' : 'Testo segnaposto'" />
         </div>
         <div v-if="hasIconOption" class="form-row">
           <label class="field-label">Icona (opzionale)</label>
@@ -132,11 +196,17 @@ function autoKey() {
         </div>
       </div>
 
-      <div class="form-row">
+      <div v-if="!isSection && !isHidden" class="form-row">
         <label v-if="!isPrivacyConsent" class="flex" style="font-weight:600;font-size:13px;cursor:pointer">
           <input type="checkbox" v-model="field.required" /> Campo obbligatorio
         </label>
         <span v-else class="muted small">Consenso privacy: sempre obbligatorio lato server.</span>
+      </div>
+
+      <div v-if="hasHelp" class="form-row">
+        <label class="field-label">Testo di aiuto (facoltativo)</label>
+        <input v-model="field.help" maxlength="500" placeholder="Es. Indica il piano e se c'è l'ascensore." />
+        <span class="muted small">Mostrato sotto il campo, in testo semplice (max 500 caratteri).</span>
       </div>
 
       <!-- Link alla pagina privacy -->
@@ -194,8 +264,72 @@ function autoKey() {
             Escludi sabato e domenica
           </label>
         </div>
+        <div v-if="linkableDates.length" class="grid-2" style="margin-top:10px">
+          <div>
+            <label class="field-label small">Non prima di</label>
+            <select :value="field.validation?.min_field || ''" @change="setLinkedDate('min_field', $event.target.value)">
+              <option value="">— nessun vincolo —</option>
+              <option v-for="d in linkableDates" :key="d.key" :value="d.key">{{ d.label || d.key }}</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label small">Non dopo di</label>
+            <select :value="field.validation?.max_field || ''" @change="setLinkedDate('max_field', $event.target.value)">
+              <option value="">— nessun vincolo —</option>
+              <option v-for="d in linkableDates" :key="d.key" :value="d.key">{{ d.label || d.key }}</option>
+            </select>
+          </div>
+        </div>
+        <p v-if="field.validation?.min_field || field.validation?.max_field" class="muted small" style="margin:6px 0 0">
+          Il confronto è verificato dal server; se cambi la key del campo collegato, ricollega qui.
+        </p>
         <p v-if="field.validation?.exclude_weekends" class="muted small" style="margin:6px 0 0">
           Il blocco weekend agisce lato script embed: verificalo su una pagina reale o su <code>test-embed</code>.
+        </p>
+      </div>
+
+      <!-- Hidden: compilazione automatica dalla pagina ospite -->
+      <div v-if="isHidden" class="sub-section">
+        <label class="field-label">Compila automaticamente con</label>
+        <select :value="field.validation?.auto || ''" @change="setAuto($event.target.value)">
+          <option value="">— nessuno (solo valore predefinito) —</option>
+          <option v-for="s in AUTO_SOURCES" :key="s.value" :value="s.value">{{ s.label }}</option>
+        </select>
+        <p class="muted small" style="margin:6px 0 0">
+          Il valore è letto dalla pagina in cui è incorporato il form; se manca (es. nessun parametro UTM) resta il valore predefinito.
+        </p>
+      </div>
+
+      <!-- Sezione: testo descrittivo in mini-markdown -->
+      <div v-if="isSection" class="sub-section">
+        <label class="field-label">Testo della sezione (facoltativo)</label>
+        <textarea v-model="field.content" rows="4" maxlength="5000" placeholder="Es. Indica l'indirizzo di **partenza** e allega le foto degli ambienti."></textarea>
+        <p class="muted small" style="margin:6px 0 0">
+          <code>**grassetto**</code> · <code>*corsivo*</code> · <code>[testo](https://…)</code> · righe che iniziano con <code>- </code> = elenco · riga vuota = nuovo paragrafo.
+          La sezione raggruppa tutti i campi che la seguono fino alla sezione successiva e non compare nelle submission né nelle email.
+        </p>
+      </div>
+
+      <!-- Caricamento file: numero massimo e formati -->
+      <div v-if="isFile" class="sub-section">
+        <span class="field-label">Caricamento file</span>
+        <div class="grid-2">
+          <div>
+            <label class="field-label small">Numero massimo di file</label>
+            <select :value="field.validation?.max_files || 1" @change="ensureValidation(); field.validation.max_files = Number($event.target.value)">
+              <option v-for="n in FILE_MAX_FILES" :key="n" :value="n">{{ n }}</option>
+            </select>
+          </div>
+        </div>
+        <label class="field-label small" style="margin-top:8px">Formati ammessi</label>
+        <div class="flex wrap" style="gap:14px">
+          <label v-for="f in FILE_FORMATS" :key="f.value" class="flex" style="font-weight:500;font-size:13.5px;cursor:pointer">
+            <input type="checkbox" :checked="fileAccept.includes(f.value)" @change="toggleFileFormat(f.value, $event.target.checked)" />
+            {{ f.label }}
+          </label>
+        </div>
+        <p class="muted small" style="margin:6px 0 0">
+          Max 5 MB per file e 20 MB per invio. Il formato è verificato sul contenuto reale; le immagini sono ridotte a 1920 px e ripulite dai metadati (posizione GPS inclusa).
         </p>
       </div>
 

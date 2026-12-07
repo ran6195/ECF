@@ -80,6 +80,7 @@ final class McpServerTest extends TestCase
             $t->unsignedSmallInteger('spam_alert_window_minutes')->default(60);
             $t->unsignedSmallInteger('spam_alert_cooldown_minutes')->default(60);
             $t->text('spam_alert_recipients')->nullable();
+            $t->unsignedSmallInteger('file_retention_months')->nullable();
             $t->string('status', 20)->default('draft');
             $t->timestamps();
         });
@@ -94,6 +95,8 @@ final class McpServerTest extends TestCase
             $t->string('placeholder', 190)->nullable();
             $t->text('options')->nullable();
             $t->text('validation')->nullable();
+            $t->text('content')->nullable();
+            $t->string('help', 500)->nullable();
             $t->integer('sort_order')->default(0);
             $t->timestamps();
         });
@@ -115,6 +118,31 @@ final class McpServerTest extends TestCase
             $t->timestamp('created_at')->nullable();
             $t->timestamp('deleted_at')->nullable();
             $t->unsignedBigInteger('deleted_by')->nullable();
+        });
+
+
+        $schema->create('submission_files', function (Blueprint $t) {
+
+            $t->id();
+
+            $t->unsignedBigInteger('submission_id');
+
+            $t->unsignedBigInteger('form_id');
+
+            $t->string('field_key', 100);
+
+            $t->string('original_name', 190);
+
+            $t->string('stored_path', 255);
+
+            $t->string('mime', 100);
+
+            $t->unsignedInteger('size');
+
+            $t->string('sha256', 64);
+
+            $t->timestamp('created_at')->nullable();
+
         });
 
         $schema->create('brevo_attributes', function (Blueprint $t) {

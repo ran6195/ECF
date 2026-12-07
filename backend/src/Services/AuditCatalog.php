@@ -121,6 +121,8 @@ final class AuditCatalog
         'POST /api/forms/{id:[0-9]+}/duplicate' => 'Duplicazione form',
         'GET /api/forms/{id:[0-9]+}/submissions' => 'Consultazione submission del form',
         'GET /api/forms/{id:[0-9]+}/submissions/export' => 'Export CSV submission del form',
+        'GET /api/forms/{id:[0-9]+}/submissions/{sid:[0-9]+}/files/{fid:[0-9]+}' => 'Download file allegato a una submission',
+        'GET /api/forms/{id:[0-9]+}/submissions/{sid:[0-9]+}/files/zip' => 'Download zip dei file di una submission',
         'POST /api/forms/{id:[0-9]+}/submissions/import' => 'Importazione storica submission del form',
         'POST /api/forms/{id:[0-9]+}/brevo/test-connection' => 'Test connessione Brevo',
         'GET /api/forms/{id:[0-9]+}/brevo/attributes' => 'Lettura attributi Brevo',
@@ -173,6 +175,8 @@ final class AuditCatalog
 
         // --- Rotte Embed pubbliche ---
         'POST /api/embed/{uuid}/submit' => 'Invio pubblico form (embed)',
+        'GET /api/files/{id:[0-9]+}/download' => 'Download file tramite link firmato (email)',
+        'files.pruned' => 'Eliminazione file scaduti (conservazione)',
     ];
 
     public static function categoryLabel(string $code): string

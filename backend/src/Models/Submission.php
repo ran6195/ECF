@@ -6,6 +6,7 @@ namespace Ecf\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 /**
@@ -58,6 +59,11 @@ class Submission extends Model
     public function form(): BelongsTo
     {
         return $this->belongsTo(Form::class);
+    }
+
+    public function files(): HasMany
+    {
+        return $this->hasMany(SubmissionFile::class)->orderBy('id');
     }
 
     public function deletedByUser(): BelongsTo

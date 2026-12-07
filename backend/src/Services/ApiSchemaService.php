@@ -6,7 +6,9 @@ namespace Ecf\Services;
 
 use Ecf\Models\ApiKey;
 use Ecf\Models\Form;
+use Ecf\Models\FormField;
 use Ecf\Support\FieldIcons;
+use Ecf\Support\FileTypes;
 use Ecf\Support\GoogleFonts;
 
 /**
@@ -39,6 +41,11 @@ final class ApiSchemaService
                 'scopes' => ApiKey::SCOPES,
             ],
             'statuses' => FormDefinitionService::STATUSES,
+            'field_help' => [
+                'property' => 'help',
+                'description' => 'Testo di aiuto opzionale per ogni campo (tranne section e hidden): testo semplice, gli a capo diventano spazi, mostrato sotto il controllo (.ecf-field-help) e collegato con aria-describedby.',
+                'max_length' => \Ecf\Models\FormField::HELP_MAX_LENGTH,
+            ],
             'field_types' => [
                 'text' => [
                     'description' => 'Campo di testo su riga singola.',
@@ -73,11 +80,24 @@ final class ApiSchemaService
                 ],
                 'date' => [
                     'description' => 'Selettore data (YYYY-MM-DD).',
-                    'validation' => ['min', 'max', 'exclude_past', 'exclude_weekends', 'icon'],
+                    'validation' => ['min', 'max', 'exclude_past', 'exclude_weekends', 'min_field', 'max_field', 'icon'],
+                    'linked_dates' => 'min_field / max_field = key di un altro campo date: questa data non può essere precedente (min_field) o successiva (max_field) a quella. Validato lato server; il picker si aggiorna di conseguenza. Le date sono salvate in ISO YYYY-MM-DD e mostrate come GG/MM/AAAA solo nelle email.',
                 ],
                 'hidden' => [
-                    'description' => 'Campo nascosto (es. UTM o provenienza).',
-                    'validation' => [],
+                    'description' => 'Campo nascosto (es. UTM o provenienza). placeholder = valore statico; validation.auto = compilazione automatica dalla pagina ospite (il valore statico resta come ripiego se la sorgente è vuota).',
+                    'validation' => ['auto'],
+                    'auto_sources' => [
+                        'page_url' => 'URL completo della pagina che ospita il form',
+                        'page_title' => 'Titolo (<title>) della pagina',
+                        'referrer' => 'document.referrer (pagina di provenienza, se il browser la comunica)',
+                        'utm_source' => 'Parametro utm_source dell\'URL corrente',
+                        'utm_medium' => 'Parametro utm_medium dell\'URL corrente',
+                        'utm_campaign' => 'Parametro utm_campaign dell\'URL corrente',
+                        'utm_term' => 'Parametro utm_term dell\'URL corrente',
+                        'utm_content' => 'Parametro utm_content dell\'URL corrente',
+                        'gclid' => 'Click ID Google Ads dell\'URL corrente',
+                        'fbclid' => 'Click ID Meta dell\'URL corrente',
+                    ],
                 ],
                 'privacy_consent' => [
                     'description' => 'Checkbox consenso privacy (sempre obbligatoria lato server).',
@@ -91,6 +111,36 @@ final class ApiSchemaService
                     'description' => 'Select di fasce orarie generate automaticamente tra start_time ed end_time.',
                     'validation' => ['start_time', 'end_time', 'step', 'placeholder_label', 'icon'],
                     'defaults' => ['start_time' => '09:00', 'end_time' => '18:00', 'step' => 60],
+                ],
+                'file' => [
+                    'description' => 'Caricamento file. Il formato è verificato sul contenuto reale (non sull\'estensione); '
+                        . 'le immagini vengono ridimensionate (lato lungo max ' . FileTypes::IMAGE_MAX_SIDE . ' px) e ricodificate senza metadati EXIF/GPS. '
+                        . 'Nel payload della submission il valore è l\'array dei nomi dei file; i file stanno in submissions[].files con download_url firmato. '
+                        . 'Non mappabile su Brevo.',
+                    'validation' => [
+                        'max_files (intero 1-' . FileTypes::MAX_FILES_PER_FIELD . ', default 1)',
+                        'accept (array di formati, default ' . json_encode(FileTypes::DEFAULT_ACCEPT) . ')',
+                    ],
+                    'accept_values' => FileTypes::tokens(),
+                    'limits' => [
+                        'max_file_bytes' => FileTypes::MAX_FILE_BYTES,
+                        'max_submission_bytes' => FileTypes::MAX_TOTAL_BYTES,
+                        'email_attachments_max_bytes' => FileTypes::EMAIL_ATTACH_MAX_BYTES,
+                    ],
+                    'notes' => 'Con file fino a ' . FileTypes::humanSize(FileTypes::EMAIL_ATTACH_MAX_BYTES) . ' in totale la notifica email li allega, oltre invia link firmati validi 30 giorni. '
+                        . 'Consigliato attivare reCAPTCHA sui form con campi file. Conservazione: proprietà di form file_retention_months (null = nessuna scadenza).',
+                ],
+                'section' => [
+                    'description' => 'Blocco di sezione (non raccoglie dati): label = titolo (opzionale se c\'è content), content = testo descrittivo. '
+                        . 'Raggruppa visivamente tutti i campi successivi fino alla sezione seguente (contenitore .ecf-section). '
+                        . 'Escluso da payload, riepilogo email, CSV e Brevo; required/placeholder/options/validation vengono ignorati.',
+                    'content_syntax' => 'Mini-markdown: **grassetto**, *corsivo* o _corsivo_, [testo](https://…) (anche mailto:, tel: o percorsi relativi), righe che iniziano con "- " = elenco, riga vuota = nuovo paragrafo. HTML non ammesso (viene mostrato come testo).',
+                    'content_max_length' => \Ecf\Models\FormField::CONTENT_MAX_LENGTH,
+                    'validation' => [],
+                ],
+                'tel' => [
+                    'description' => 'Numero di telefono (<input type="tel">, tastierino numerico su mobile). Ammessi cifre, spazi, + iniziale, punti, trattini, barre e parentesi; da 6 a 15 cifre. Salvato così come digitato.',
+                    'validation' => ['icon'],
                 ],
             ],
             'field_icons' => FieldIcons::names(),
@@ -122,6 +172,12 @@ final class ApiSchemaService
                 ],
                 'fields' => [
                     [
+                        'key' => 'sezione_contatti',
+                        'label' => 'I tuoi dati',
+                        'type' => 'section',
+                        'content' => 'Ti ricontattiamo **entro 24 ore**. Leggi le [condizioni](https://esempio.it/condizioni).',
+                    ],
+                    [
                         'key' => 'nome',
                         'label' => 'Nome e cognome',
                         'type' => 'text',
@@ -135,7 +191,15 @@ final class ApiSchemaService
                         'type' => 'email',
                         'required' => true,
                         'placeholder' => 'mario@esempio.it',
+                        'help' => 'Ti invieremo la conferma a questo indirizzo.',
                         'validation' => ['icon' => 'mail'],
+                    ],
+                    [
+                        'key' => 'telefono',
+                        'label' => 'Telefono',
+                        'type' => 'tel',
+                        'placeholder' => '+39 333 1234567',
+                        'validation' => ['icon' => 'phone'],
                     ],
                     [
                         'key' => 'servizio',
@@ -144,6 +208,32 @@ final class ApiSchemaService
                         'required' => true,
                         'options' => ['Sito web', 'E-commerce', 'Consulenza SEO'],
                         'validation' => ['placeholder_label' => 'Seleziona un servizio...'],
+                    ],
+                    [
+                        'key' => 'data_inizio',
+                        'label' => 'Disponibile dal',
+                        'type' => 'date',
+                        'validation' => ['exclude_past' => true],
+                    ],
+                    [
+                        'key' => 'data_fine',
+                        'label' => 'Disponibile fino al',
+                        'type' => 'date',
+                        'validation' => ['exclude_past' => true, 'min_field' => 'data_inizio'],
+                    ],
+                    [
+                        'key' => 'allegati',
+                        'label' => 'Foto o documenti (facoltativi)',
+                        'type' => 'file',
+                        'required' => false,
+                        'validation' => ['max_files' => 3, 'accept' => ['jpg', 'png', 'pdf']],
+                    ],
+                    [
+                        'key' => 'utm_source',
+                        'label' => 'Sorgente campagna',
+                        'type' => 'hidden',
+                        'placeholder' => 'diretto',
+                        'validation' => ['auto' => 'utm_source'],
                     ],
                     [
                         'key' => 'privacy',
@@ -383,13 +473,15 @@ final class ApiSchemaService
                 'schemas' => [
                     'FormFieldInput' => [
                         'type' => 'object',
-                        'required' => ['label', 'type'],
+                        'required' => ['type'],
+                        'description' => 'label è obbligatoria per tutti i tipi tranne section (dove basta content).',
                         'properties' => [
                             'key' => ['type' => 'string', 'description' => 'Nome macchina univoco nel form (slug snake_case; se omesso viene generato).'],
                             'label' => ['type' => 'string', 'maxLength' => 190],
                             'type' => ['type' => 'string', 'enum' => FormDefinitionService::FIELD_TYPES],
                             'required' => ['type' => 'boolean', 'default' => false],
                             'placeholder' => ['type' => ['string', 'null'], 'maxLength' => 190],
+                            'help' => ['type' => ['string', 'null'], 'maxLength' => \Ecf\Models\FormField::HELP_MAX_LENGTH, 'description' => 'Testo di aiuto (testo semplice, niente HTML) mostrato sotto il controllo con classe .ecf-field-help e collegato via aria-describedby. Non ammesso su section e hidden.'],
                             'options' => [
                                 'type' => ['array', 'null'],
                                 'description' => 'Obbligatorio per select, radio e checkbox. Accetta stringhe o oggetti {value, label}.',
@@ -424,10 +516,16 @@ final class ApiSchemaService
                                     'step' => ['type' => 'integer', 'minimum' => 5, 'maximum' => 720],
                                     'exclude_past' => ['type' => 'boolean'],
                                     'exclude_weekends' => ['type' => 'boolean'],
+                                    'auto' => ['type' => 'string', 'enum' => FormField::AUTO_SOURCES, 'description' => 'Solo type=hidden: compila il valore dalla pagina ospite (URL, titolo, referrer, UTM, click ID).'],
+                                    'min_field' => ['type' => 'string', 'description' => 'Solo type=date: key di un altro campo date; il valore non può essere precedente a quello di quel campo.'],
+                                    'max_field' => ['type' => 'string', 'description' => 'Solo type=date: key di un altro campo date; il valore non può essere successivo a quello di quel campo.'],
                                     'placeholder_label' => ['type' => 'string'],
                                     'icon' => ['type' => 'string', 'enum' => FieldIcons::names()],
+                                    'max_files' => ['type' => 'integer', 'minimum' => 1, 'maximum' => FileTypes::MAX_FILES_PER_FIELD, 'description' => 'Solo type=file. Numero massimo di file (default 1).'],
+                                    'accept' => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => FileTypes::tokens()], 'description' => 'Solo type=file. Formati ammessi (default ' . implode(', ', FileTypes::DEFAULT_ACCEPT) . ').'],
                                 ],
                             ],
+                            'content' => ['type' => ['string', 'null'], 'maxLength' => \Ecf\Models\FormField::CONTENT_MAX_LENGTH, 'description' => 'Solo type=section: testo in mini-markdown (**grassetto**, *corsivo*, [link](url), elenchi "- ", paragrafi).'],
                             'sort_order' => ['type' => 'integer'],
                         ],
                     ],
@@ -469,6 +567,7 @@ final class ApiSchemaService
                             'spam_alert_window_minutes' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 1440, 'default' => 60],
                             'spam_alert_cooldown_minutes' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 1440, 'default' => 60],
                             'spam_alert_recipients' => ['type' => ['array', 'null'], 'items' => ['type' => 'string', 'format' => 'email'], 'description' => 'Opzionale: se vuoto invia a tutti i Super Admin attivi.'],
+                            'file_retention_months' => ['type' => ['integer', 'null'], 'minimum' => 1, 'maximum' => 120, 'description' => 'Mesi di conservazione dei file caricati; oltre vengono eliminati (le submission restano). null = nessuna scadenza.'],
                             'fields' => ['type' => 'array', 'items' => ['$ref' => '#/components/schemas/FormFieldInput']],
                         ],
                     ],
@@ -496,6 +595,7 @@ final class ApiSchemaService
                             'spam_alert_window_minutes' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 1440],
                             'spam_alert_cooldown_minutes' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 1440],
                             'spam_alert_recipients' => ['type' => ['array', 'null'], 'items' => ['type' => 'string', 'format' => 'email']],
+                            'file_retention_months' => ['type' => ['integer', 'null'], 'minimum' => 1, 'maximum' => 120, 'description' => 'Mesi di conservazione dei file caricati; oltre vengono eliminati (le submission restano). null = nessuna scadenza.'],
                             'fields' => ['type' => 'array', 'items' => ['$ref' => '#/components/schemas/FormFieldInput']],
                         ],
                     ],

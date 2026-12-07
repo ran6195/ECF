@@ -96,6 +96,7 @@ final class SubmissionController
         }
 
         $items = $itemsQuery
+            ->with('files')
             ->forPage($page, $perPage)
             ->get()
             ->map(fn (Submission $s) => $this->serializeWithForm($s))
@@ -146,7 +147,7 @@ final class SubmissionController
             $formsWithFields = Form::with('fields')->whereIn('id', $formIds)->get();
             foreach ($formsWithFields as $f) {
                 foreach ($f->fields as $field) {
-                    if (!isset($seenKeys[$field->key])) {
+                    if ($field->isInput() && !isset($seenKeys[$field->key])) {
                         $seenKeys[$field->key] = true;
                         $payloadKeys[] = $field->key;
                     }
@@ -286,6 +287,7 @@ final class SubmissionController
         }
 
         $items = $builder
+            ->with('files')
             ->forPage($page, $perPage)
             ->get()
             ->map(fn (Submission $s) => $this->serialize($s));
@@ -310,7 +312,7 @@ final class SubmissionController
             'counts' => $counts,
             // Le chiavi dei campi: utile all'admin per costruire le colonne e la mappatura import.
             'form_name' => $form->name,
-            'fields' => $form->fields->map(fn ($f) => ['key' => $f->key, 'label' => $f->label, 'type' => $f->type])->values(),
+            'fields' => $form->fields->filter(fn ($f) => $f->isInput())->map(fn ($f) => ['key' => $f->key, 'label' => $f->label, 'type' => $f->type])->values(),
             // Dice all'admin quali colonne di stato integrazioni/email mostrare.
             'brevo_enabled' => $form->brevo_enabled,
             'notify_enabled' => $form->notify_enabled,
@@ -342,7 +344,7 @@ final class SubmissionController
             $baseBuilder->where('is_imported', true);
         }
 
-        $fieldKeys = $form->fields->pluck('key')->all();
+        $fieldKeys = $form->fields->filter(fn ($f) => $f->isInput())->pluck('key')->all();
         $seenKeys = array_fill_keys($fieldKeys, true);
 
         // Aggiunge in coda eventuali chiavi extra presenti nei payload importati storicamente.
@@ -740,6 +742,7 @@ final class SubmissionController
             'autoresponder_sent_at' => optional($s->autoresponder_sent_at)->toDateTimeString(),
             'autoresponder_error' => $s->autoresponder_error,
             'is_imported' => (bool) $s->is_imported,
+            'files' => $s->files->map(fn ($f) => $f->toPublicArray())->values()->all(),
             'created_at' => optional($s->created_at)->toDateTimeString(),
             'deleted_at' => optional($s->deleted_at)->toDateTimeString(),
             'deleted_by_label' => $s->deleted_at !== null && $s->relationLoaded('deletedByUser') && $s->deletedByUser !== null

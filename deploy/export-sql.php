@@ -42,7 +42,7 @@ $q = static fn (string $s): string => "'" . str_replace("'", "''", $s) . "'";
 
 $dropBlock = $fresh
     ? "\n-- Modalità --fresh: elimina eventuali tabelle esistenti prima di ricrearle.\n"
-        . "DROP TABLE IF EXISTS `audit_logs`, `password_tokens`, `api_idempotency_keys`, `api_keys`, `brevo_attributes`, `submissions`, `form_fields`, `forms`, `users`;\n"
+        . "DROP TABLE IF EXISTS `audit_logs`, `password_tokens`, `api_idempotency_keys`, `api_keys`, `brevo_attributes`, `submission_files`, `submissions`, `form_fields`, `forms`, `users`;\n"
     : '';
 
 $sql = <<<SQL
@@ -116,6 +116,7 @@ CREATE TABLE IF NOT EXISTS `forms` (
   `spam_alert_window_minutes` SMALLINT UNSIGNED NOT NULL DEFAULT 60,
   `spam_alert_cooldown_minutes` SMALLINT UNSIGNED NOT NULL DEFAULT 60,
   `spam_alert_recipients` JSON NULL,
+  `file_retention_months` SMALLINT UNSIGNED NULL DEFAULT NULL,
   `status` ENUM('draft','active','disabled') NOT NULL DEFAULT 'draft',
   `created_at` TIMESTAMP NULL DEFAULT NULL,
   `updated_at` TIMESTAMP NULL DEFAULT NULL,
@@ -129,11 +130,13 @@ CREATE TABLE IF NOT EXISTS `form_fields` (
   `form_id` BIGINT UNSIGNED NOT NULL,
   `key` VARCHAR(100) NOT NULL,
   `label` VARCHAR(190) NOT NULL,
-  `type` ENUM('text','email','textarea','number','select','radio','checkbox','date','hidden','privacy_consent','time_slot') NOT NULL,
+  `type` ENUM('text','email','textarea','number','select','radio','checkbox','date','hidden','privacy_consent','time_slot','file','section','tel') NOT NULL,
   `required` TINYINT(1) NOT NULL DEFAULT 0,
   `placeholder` VARCHAR(190) NULL,
   `options` JSON NULL,
   `validation` JSON NULL,
+  `content` TEXT NULL,
+  `help` VARCHAR(500) NULL,
   `sort_order` INT NOT NULL DEFAULT 0,
   `created_at` TIMESTAMP NULL DEFAULT NULL,
   `updated_at` TIMESTAMP NULL DEFAULT NULL,
@@ -165,6 +168,24 @@ CREATE TABLE IF NOT EXISTS `submissions` (
   KEY `submissions_form_deleted_index` (`form_id`,`deleted_at`),
   CONSTRAINT `submissions_form_id_foreign` FOREIGN KEY (`form_id`) REFERENCES `forms` (`id`) ON DELETE CASCADE,
   CONSTRAINT `submissions_deleted_by_foreign` FOREIGN KEY (`deleted_by`) REFERENCES `users` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --- submission_files ---
+CREATE TABLE IF NOT EXISTS `submission_files` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `submission_id` BIGINT UNSIGNED NOT NULL,
+  `form_id` BIGINT UNSIGNED NOT NULL,
+  `field_key` VARCHAR(100) NOT NULL,
+  `original_name` VARCHAR(190) NOT NULL,
+  `stored_path` VARCHAR(255) NOT NULL,
+  `mime` VARCHAR(100) NOT NULL,
+  `size` INT UNSIGNED NOT NULL,
+  `sha256` CHAR(64) NOT NULL,
+  `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `submission_files_form_created_index` (`form_id`,`created_at`),
+  CONSTRAINT `submission_files_submission_id_foreign` FOREIGN KEY (`submission_id`) REFERENCES `submissions` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `submission_files_form_id_foreign` FOREIGN KEY (`form_id`) REFERENCES `forms` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- --- brevo_attributes ---

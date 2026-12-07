@@ -36,6 +36,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property int $spam_alert_window_minutes
  * @property int $spam_alert_cooldown_minutes
  * @property array|null $spam_alert_recipients
+ * @property int|null $file_retention_months
  * @property string $status
  */
 class Form extends Model
@@ -72,6 +73,7 @@ class Form extends Model
         'spam_alert_window_minutes',
         'spam_alert_cooldown_minutes',
         'spam_alert_recipients',
+        'file_retention_months',
         'status',
     ];
 
@@ -89,6 +91,7 @@ class Form extends Model
         'spam_alert_window_minutes' => 'integer',
         'spam_alert_cooldown_minutes' => 'integer',
         'spam_alert_recipients' => 'array',
+        'file_retention_months' => 'integer',
     ];
 
     /** Valori di default per la configurazione avvisi anti-spam per-form. */

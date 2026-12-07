@@ -6,6 +6,7 @@ namespace Ecf\Middleware;
 
 use Ecf\Models\AuditLog;
 use Ecf\Services\AuditCleaner;
+use Ecf\Services\FileStorage;
 use Ecf\Services\Auditor;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface as Request;
@@ -232,7 +233,38 @@ final class AuditMiddleware implements MiddlewareInterface
             }
             Auditor::instance()->flush();
             self::runDailyRetentionCheck();
+            self::runDailyFileRetentionCheck();
         });
+    }
+
+    /**
+     * Eliminazione opportunistica giornaliera dei file caricati oltre il
+     * periodo di conservazione impostato sul form (forms.file_retention_months),
+     * con lo stesso schema a marker della retention del registro.
+     */
+    private static function runDailyFileRetentionCheck(): void
+    {
+        try {
+            $marker = rtrim(sys_get_temp_dir(), '/\\') . '/ecf_files_prune_day.txt';
+            $today = date('Y-m-d');
+            if (is_file($marker) && trim((string) @file_get_contents($marker)) === $today) {
+                return;
+            }
+            @file_put_contents($marker, $today);
+
+            $deleted = (new FileStorage())->pruneExpired();
+            if ($deleted > 0) {
+                $auditor = Auditor::reset();
+                $auditor->setContext(channel: 'console');
+                $auditor->record('system', 'files.pruned', [
+                    'outcome' => 'ok',
+                    'properties' => ['deleted_files' => $deleted, 'source' => 'daily_retention'],
+                ]);
+                $auditor->flush();
+            }
+        } catch (\Throwable $e) {
+            error_log('[ECF] Errore pulizia file scaduti: ' . $e->getMessage());
+        }
     }
 
     /**

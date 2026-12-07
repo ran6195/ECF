@@ -9,6 +9,7 @@ use Ecf\Controllers\AuditController;
 use Ecf\Controllers\AuthController;
 use Ecf\Controllers\BrevoController;
 use Ecf\Controllers\EmbedController;
+use Ecf\Controllers\FileController;
 use Ecf\Controllers\FormController;
 use Ecf\Controllers\MailController;
 use Ecf\Controllers\McpController;
@@ -63,6 +64,10 @@ return (static function () {
         $group->map(['POST', 'OPTIONS'], '/submit', [EmbedController::class, 'submit']);
     })->add(new CorsOriginMiddleware());
 
+    // --- Download file tramite link firmato a scadenza (email di notifica, API v1) ---
+    // Nessun CORS né JWT: è un link da aprire nel browser, la firma HMAC fa da credenziale.
+    $app->get('/api/files/{id:[0-9]+}/download', [FileController::class, 'signedDownload']);
+
     // --- Auth (pubbliche + profilo autenticato) ---
     $app->group('/api/auth', function ($group) {
         $group->map(['POST', 'OPTIONS'], '/login', [AuthController::class, 'login']);
@@ -84,6 +89,8 @@ return (static function () {
         $group->post('/{id:[0-9]+}/duplicate', [FormController::class, 'duplicate'])->add(new AuthMiddleware('edit_forms'));
         $group->get('/{id:[0-9]+}/submissions', [SubmissionController::class, 'index']);
         $group->get('/{id:[0-9]+}/submissions/export', [SubmissionController::class, 'export']);
+        $group->get('/{id:[0-9]+}/submissions/{sid:[0-9]+}/files/zip', [FileController::class, 'zip']);
+        $group->get('/{id:[0-9]+}/submissions/{sid:[0-9]+}/files/{fid:[0-9]+}', [FileController::class, 'download']);
         $group->post('/{id:[0-9]+}/submissions/import', [SubmissionController::class, 'import'])->add(new AuthMiddleware('publish_forms'));
         $group->post('/{id:[0-9]+}/brevo/test-connection', [BrevoController::class, 'testConnection'])->add(new AuthMiddleware('publish_forms'));
         $group->get('/{id:[0-9]+}/brevo/attributes', [BrevoController::class, 'attributes'])->add(new AuthMiddleware('publish_forms'));

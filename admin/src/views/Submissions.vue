@@ -6,6 +6,7 @@ import { useAuth } from '../api/auth'
 import { useToast } from '../composables/useToast'
 import { useSubmissionsLive } from '../composables/useSubmissionsLive'
 import SubmissionImportModal from '../components/SubmissionImportModal.vue'
+import SubmissionFiles from '../components/SubmissionFiles.vue'
 
 const route = useRoute()
 const { can } = useAuth()
@@ -157,11 +158,18 @@ async function bulkRestore() {
   }
 }
 
-function cell(payload, key) {
+function cell(payload, key, type) {
   const v = payload?.[key]
+  // Campo file: in lista basta il conteggio, i file si vedono nel dettaglio.
+  if (type === 'file') {
+    const n = Array.isArray(v) ? v.length : 0
+    return n ? `📎 ${n} file` : ''
+  }
   if (Array.isArray(v)) return v.join(', ')
   return v ?? ''
 }
+
+const fileLabels = computed(() => Object.fromEntries(fields.value.filter((f) => f.type === 'file').map((f) => [f.key, f.label])))
 
 async function exportCsv() {
   try {
@@ -359,7 +367,7 @@ onMounted(() => load(1))
                 <code>{{ s.id }}</code>
                 <span v-if="s.is_imported" class="badge disabled" style="margin-left:6px" title="Record storico importato da CSV/JSON">Importato</span>
               </td>
-              <td v-for="f in fields" :key="f.key">{{ cell(s.payload, f.key) }}</td>
+              <td v-for="f in fields" :key="f.key">{{ cell(s.payload, f.key, f.type) }}</td>
               <td v-if="brevoEnabled">
                 <span v-if="s.brevo_synced_at" class="badge active" title="Sincronizzato">Sincronizzato</span>
                 <span v-else-if="s.brevo_sync_error" class="badge error" :title="s.brevo_sync_error">Errore</span>
@@ -447,6 +455,13 @@ onMounted(() => load(1))
             <td>{{ Array.isArray(value) ? value.join(', ') : value }}</td>
           </tr>
         </table>
+        <SubmissionFiles
+          v-if="detail.files && detail.files.length"
+          :form-id="formId"
+          :submission-id="detail.id"
+          :files="detail.files"
+          :labels="fileLabels"
+        />
         <div class="muted small" style="margin-top:12px">
           <div><strong>Origine:</strong> {{ detail.source_url || '—' }}</div>
           <div><strong>IP:</strong> {{ detail.ip || '—' }}</div>

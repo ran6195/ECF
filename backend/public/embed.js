@@ -124,6 +124,9 @@
     if (!form) return null;
 
     wireDateConstraints(form);
+    wireLinkedDates(form);
+    wireFileInputs(form);
+    fillAutoFields(form);
 
     form.addEventListener('submit', function (event) {
       event.preventDefault();
@@ -154,6 +157,335 @@
     });
   }
 
+  // --- Campi nascosti compilati automaticamente (validation.auto) ---
+  // Lo script gira nella pagina ospite: legge URL, titolo, referrer e parametri
+  // della query string. Se la sorgente è vuota resta il valore statico del campo.
+  function autoValue(source) {
+    try {
+      if (source === 'page_url') return window.location.href;
+      if (source === 'page_title') return document.title || '';
+      if (source === 'referrer') return document.referrer || '';
+      return new URLSearchParams(window.location.search).get(source) || '';
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function fillAutoFields(form) {
+    form.querySelectorAll('input[type="hidden"][data-ecf-auto]').forEach(function (input) {
+      var value = autoValue(input.getAttribute('data-ecf-auto'));
+      if (value) input.value = value.slice(0, 1000);
+    });
+  }
+
+  // --- Date collegate (validation.min_field / max_field) ---
+  // Es. "Data arrivo" con data-ecf-min-field="data_partenza": il picker non
+  // propone date precedenti alla partenza e un valore incoerente viene segnalato
+  // subito. Solo UX: il confronto autoritativo lo fa FormValidator lato server.
+  function wireLinkedDates(form) {
+    form.querySelectorAll('input[type="date"][data-ecf-min-field], input[type="date"][data-ecf-max-field]').forEach(function (field) {
+      var baseMin = field.getAttribute('min') || '';
+      var baseMax = field.getAttribute('max') || '';
+      var minSrc = field.dataset.ecfMinField ? form.querySelector('input[type="date"][name="' + field.dataset.ecfMinField + '"]') : null;
+      var maxSrc = field.dataset.ecfMaxField ? form.querySelector('input[type="date"][name="' + field.dataset.ecfMaxField + '"]') : null;
+
+      function labelOf(input) {
+        var l = input && input.id ? form.querySelector('label[for="' + input.id + '"]') : null;
+        return l ? l.firstChild.textContent.trim() : 'l\'altra data';
+      }
+
+      function sync() {
+        // Le date ISO YYYY-MM-DD sono confrontabili come stringhe.
+        var min = baseMin, max = baseMax;
+        if (minSrc && minSrc.value && minSrc.value > min) min = minSrc.value;
+        if (maxSrc && maxSrc.value && (!max || maxSrc.value < max)) max = maxSrc.value;
+        if (min) field.setAttribute('min', min); else field.removeAttribute('min');
+        if (max) field.setAttribute('max', max); else field.removeAttribute('max');
+
+        if (!field.value) return;
+        if (minSrc && minSrc.value && field.value < minSrc.value) {
+          showFieldError(field, 'Questa data non può essere precedente a "' + labelOf(minSrc) + '".');
+        } else if (maxSrc && maxSrc.value && field.value > maxSrc.value) {
+          showFieldError(field, 'Questa data non può essere successiva a "' + labelOf(maxSrc) + '".');
+        } else if (field.classList.contains('is-invalid')) {
+          clearFieldError(field);
+        }
+      }
+
+      [minSrc, maxSrc, field].forEach(function (el) {
+        if (el) el.addEventListener('change', sync);
+      });
+      sync();
+    });
+  }
+
+  // --- Campi file: controlli UX immediati (numero, formato, dimensione) ---
+  // L'autorità resta il server (formato verificato sul contenuto reale); qui
+  // si evita solo all'utente di scoprire l'errore dopo un upload lungo.
+  var FILE_TYPE_MIMES = {
+    jpg: ['image/jpeg', 'image/pjpeg'], png: ['image/png'], gif: ['image/gif'], webp: ['image/webp'],
+    pdf: ['application/pdf'], doc: ['application/msword'],
+    docx: ['application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+    xls: ['application/vnd.ms-excel'],
+    xlsx: ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']
+  };
+  var FILE_TYPE_EXT = { jpg: ['jpg', 'jpeg'], png: ['png'], gif: ['gif'], webp: ['webp'], pdf: ['pdf'], doc: ['doc'], docx: ['docx'], xls: ['xls'], xlsx: ['xlsx'] };
+
+  function fileMatchesAccept(file, tokens) {
+    var ext = (file.name.split('.').pop() || '').toLowerCase();
+    for (var i = 0; i < tokens.length; i++) {
+      var t = tokens[i];
+      if ((FILE_TYPE_MIMES[t] || []).indexOf(file.type) !== -1) return true;
+      if ((FILE_TYPE_EXT[t] || []).indexOf(ext) !== -1) return true;
+    }
+    return false;
+  }
+
+  // Elenco dei file scelti sotto il campo: miniatura per le immagini, icona con
+  // estensione per i documenti, nome, dimensione e pulsante per rimuovere.
+  // Le selezioni successive si sommano (fino a max_files): l'elenco "vero" è
+  // input.__ecfFiles, risincronizzato in input.files tramite DataTransfer così
+  // required nativo e invio multipart restano coerenti con ciò che si vede.
+  var canEditFileList = (function () {
+    try { return typeof DataTransfer === 'function' && !!new DataTransfer().items; } catch (e) { return false; }
+  })();
+
+  function formatBytes(n) {
+    if (n < 1024) return n + ' B';
+    if (n < 1048576) return Math.round(n / 1024) + ' KB';
+    return (n / 1048576).toFixed(1).replace('.', ',') + ' MB';
+  }
+
+  function fileKey(f) { return f.name + '|' + f.size + '|' + f.lastModified; }
+
+  function syncInputFiles(input) {
+    if (!canEditFileList) return;
+    var dt = new DataTransfer();
+    input.__ecfFiles.forEach(function (f) { dt.items.add(f); });
+    input.files = dt.files;
+  }
+
+  function fileIcon(file) {
+    var ext = (file.name.split('.').pop() || '').toUpperCase().slice(0, 4);
+    var span = document.createElement('span');
+    span.className = 'ecf-file-icon';
+    span.setAttribute('aria-hidden', 'true');
+    span.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>';
+    var label = document.createElement('span');
+    label.className = 'ecf-file-ext';
+    label.textContent = ext;
+    span.appendChild(label);
+    return span;
+  }
+
+  function renderFileList(input) {
+    var list = input.__ecfList;
+    if (!list) {
+      list = document.createElement('ul');
+      list.className = 'ecf-file-list';
+      input.insertAdjacentElement('afterend', list);
+      input.__ecfList = list;
+    }
+    (input.__ecfUrls || []).forEach(function (u) { URL.revokeObjectURL(u); });
+    input.__ecfUrls = [];
+    list.innerHTML = '';
+
+    var files = input.__ecfFiles || [];
+    list.hidden = files.length === 0;
+    files.forEach(function (file, index) {
+      var li = document.createElement('li');
+      li.className = 'ecf-file-item';
+
+      var media;
+      if (/^image\//.test(file.type) && window.URL) {
+        media = document.createElement('img');
+        media.className = 'ecf-file-thumb';
+        media.alt = '';
+        var url = URL.createObjectURL(file);
+        input.__ecfUrls.push(url);
+        media.src = url;
+        // Formati che il browser non sa mostrare (es. HEIC): si torna all'icona.
+        media.onerror = function () { media.replaceWith(fileIcon(file)); };
+      } else {
+        media = fileIcon(file);
+      }
+      li.appendChild(media);
+
+      var info = document.createElement('span');
+      info.className = 'ecf-file-info';
+      var name = document.createElement('span');
+      name.className = 'ecf-file-name';
+      name.textContent = file.name;
+      name.title = file.name;
+      var size = document.createElement('span');
+      size.className = 'ecf-file-size';
+      size.textContent = formatBytes(file.size);
+      info.appendChild(name);
+      info.appendChild(size);
+      li.appendChild(info);
+
+      if (canEditFileList) {
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'ecf-file-remove';
+        btn.setAttribute('aria-label', 'Rimuovi ' + file.name);
+        btn.textContent = '×';
+        btn.addEventListener('click', function () {
+          input.__ecfFiles.splice(index, 1);
+          syncInputFiles(input);
+          clearFieldError(input);
+          renderFileList(input);
+          input.focus();
+        });
+        li.appendChild(btn);
+      }
+      list.appendChild(li);
+    });
+  }
+
+  function resetFileInputs(form) {
+    form.querySelectorAll('input[type="file"]').forEach(function (input) {
+      input.__ecfFiles = [];
+      syncInputFiles(input);
+      renderFileList(input);
+    });
+  }
+
+  function wireFileInputs(form) {
+    form.querySelectorAll('input[type="file"]').forEach(function (input) {
+      input.__ecfFiles = [];
+      input.addEventListener('change', function () {
+        clearFieldError(input);
+        var max = parseInt(input.getAttribute('data-ecf-max-files') || '1', 10);
+        var tokens = (input.getAttribute('data-ecf-accept') || '').split(',').filter(Boolean);
+        var picked = Array.prototype.slice.call(input.files || []);
+        var errors = [];
+
+        // Senza DataTransfer (browser molto vecchi) la nuova scelta sostituisce la precedente.
+        var current = canEditFileList && max > 1 ? input.__ecfFiles.slice() : [];
+        var seen = {};
+        current.forEach(function (f) { seen[fileKey(f)] = true; });
+
+        picked.forEach(function (f) {
+          if (seen[fileKey(f)]) return;
+          if (tokens.length && !fileMatchesAccept(f, tokens)) {
+            errors.push('"' + f.name + '" non è in un formato ammesso.');
+            return;
+          }
+          if (current.length >= max) {
+            if (errors.indexOf('max') === -1) errors.push('max');
+            return;
+          }
+          seen[fileKey(f)] = true;
+          current.push(f);
+        });
+
+        if (!canEditFileList && errors.length) {
+          current = [];
+          input.value = '';
+        }
+        input.__ecfFiles = current;
+        syncInputFiles(input);
+        renderFileList(input);
+
+        if (errors.length) {
+          showFieldError(input, errors.map(function (e) {
+            return e === 'max' ? 'Puoi caricare al massimo ' + max + ' file: quelli in più non sono stati aggiunti.' : e;
+          }).join(' '));
+        }
+      });
+    });
+  }
+
+  // --- Ridimensionamento immagini lato client ---
+  // Le foto da smartphone pesano 3-10 MB: ridurle a 1920 px prima dell'invio
+  // tiene la richiesta sotto i limiti del server e accelera l'upload su mobile.
+  // GIF escluse (perderebbero l'animazione); in caso di errore si invia l'originale.
+  var IMAGE_MAX_SIDE = 1920;
+  var RESIZE_THRESHOLD_BYTES = 1024 * 1024;
+
+  function prepareFile(file) {
+    var resizable = ['image/jpeg', 'image/png', 'image/webp'].indexOf(file.type) !== -1;
+    if (!resizable || !window.URL || !document.createElement('canvas').toBlob) {
+      return Promise.resolve(file);
+    }
+
+    return new Promise(function (resolve) {
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      img.onload = function () {
+        URL.revokeObjectURL(url);
+        var w = img.naturalWidth, h = img.naturalHeight;
+        var ratio = Math.min(1, IMAGE_MAX_SIDE / Math.max(w, h));
+        if (ratio === 1 && file.size <= RESIZE_THRESHOLD_BYTES) {
+          resolve(file);
+          return;
+        }
+        var canvas = document.createElement('canvas');
+        canvas.width = Math.round(w * ratio);
+        canvas.height = Math.round(h * ratio);
+        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+        // PNG resta PNG (trasparenze); JPEG e WEBP diventano JPEG.
+        var asPng = file.type === 'image/png';
+        canvas.toBlob(function (blob) {
+          if (!blob || blob.size >= file.size) {
+            resolve(file);
+            return;
+          }
+          var name = asPng ? file.name : file.name.replace(/\.[^.]+$/, '') + '.jpg';
+          resolve({ blob: blob, name: name });
+        }, asPng ? 'image/png' : 'image/jpeg', 0.85);
+      };
+      img.onerror = function () {
+        URL.revokeObjectURL(url);
+        resolve(file);
+      };
+      img.src = url;
+    });
+  }
+
+  // Costruisce il corpo multipart: stessi valori del JSON (array come key[])
+  // più i file, già ridimensionati. Usato solo se il form ha campi file.
+  function buildMultipart(form, data) {
+    var fd = new FormData();
+    Object.keys(data).forEach(function (key) {
+      var value = data[key];
+      if (Array.isArray(value)) {
+        value.forEach(function (v) { fd.append(key + '[]', v); });
+      } else {
+        fd.append(key, value == null ? '' : value);
+      }
+    });
+
+    var jobs = [];
+    var errors = {};
+    form.querySelectorAll('input[type="file"]').forEach(function (input) {
+      var maxBytes = parseInt(input.getAttribute('data-ecf-max-bytes') || '0', 10);
+      Array.prototype.forEach.call(input.files || [], function (file) {
+        jobs.push(prepareFile(file).then(function (prepared) {
+          var blob = prepared.blob || prepared;
+          if (maxBytes && blob.size > maxBytes) {
+            errors[input.name] = '"' + file.name + '" è troppo grande (max ' + Math.round(maxBytes / 1048576) + ' MB).';
+            return null;
+          }
+          return { key: input.name + '[]', blob: blob, name: prepared.name || file.name };
+        }));
+      });
+    });
+
+    // Il ridimensionamento finisce in ordine sparso: si accoda nel FormData
+    // solo alla fine, nell'ordine in cui l'utente vede i file.
+    return Promise.all(jobs).then(function (parts) {
+      parts.forEach(function (p) { if (p) fd.append(p.key, p.blob, p.name); });
+      if (Object.keys(errors).length) {
+        var err = new Error('file-too-large');
+        err.fieldErrors = errors;
+        throw err;
+      }
+      return fd;
+    });
+  }
+
   function submitForm(shadow, form, uuid) {
     clearErrors(shadow);
 
@@ -170,14 +502,30 @@
 
     if (button) button.disabled = true;
 
-    fetch(endpoint(uuid, 'submit'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(data)
-    })
+    // Form senza campi file: richiesta JSON identica a prima (retrocompatibilità).
+    // Con campi file: multipart, senza Content-Type esplicito (lo imposta il
+    // browser con il boundary corretto).
+    var hasFiles = !!form.querySelector('input[type="file"]');
+    var bodyPromise = hasFiles
+      ? buildMultipart(form, data).then(function (fd) { return { body: fd }; })
+      : Promise.resolve({ body: JSON.stringify(data), headers: { 'Content-Type': 'application/json' } });
+
+    if (hasFiles) form.setAttribute('aria-busy', 'true');
+
+    bodyPromise
+      .then(function (req) {
+        return fetch(endpoint(uuid, 'submit'), { method: 'POST', headers: req.headers || {}, body: req.body });
+      }, function (err) {
+        if (err && err.fieldErrors) {
+          renderErrors(shadow, form, err.fieldErrors);
+          showMessage(messageBox, 'Controlla i campi evidenziati.', 'is-error');
+        }
+        throw err;
+      })
       .then(function (res) {
-        return res.json().then(function (body) {
-          return { status: res.status, body: body };
+        // Un 413 può arrivare dal web server o da PHP con un corpo non JSON.
+        return res.json().catch(function () { return {}; }).then(function (body) {
+          return { status: res.status, body: body || {} };
         });
       })
       .then(function (result) {
@@ -188,19 +536,24 @@
             return;
           }
           form.reset();
+          resetFileInputs(form);
           showMessage(messageBox, result.body.message || 'Inviato con successo.', 'is-success');
         } else if (result.status === 422 && result.body.errors) {
           renderErrors(shadow, form, result.body.errors);
           showMessage(messageBox, result.body.message || 'Controlla i campi evidenziati.', 'is-error');
+        } else if (result.status === 413) {
+          showMessage(messageBox, result.body.message || 'I file allegati sono troppo grandi. Riduci il numero o la dimensione dei file e riprova.', 'is-error');
         } else {
           showMessage(messageBox, result.body.message || 'Si è verificato un errore.', 'is-error');
         }
       })
-      .catch(function () {
+      .catch(function (err) {
+        if (err && err.fieldErrors) return; // errori già mostrati sui campi
         showMessage(messageBox, 'Errore di rete. Riprova.', 'is-error');
       })
       .finally(function () {
         if (button) button.disabled = false;
+        form.removeAttribute('aria-busy');
         // I token reCAPTCHA v2 sono monouso: reset dopo ogni tentativo.
         if (form.__ecfRecaptchaWidgetId !== undefined && window.grecaptcha) {
           window.grecaptcha.reset(form.__ecfRecaptchaWidgetId);
@@ -216,6 +569,8 @@
     elements.forEach(function (el) {
       var name = el.name;
       if (!name) return;
+      // I file viaggiano a parte (multipart): il value di un input file è solo "C:\\fakepath\\...".
+      if (el.type === 'file') return;
 
       // checkbox multipli: name="key[]"
       if (name.slice(-2) === '[]') {

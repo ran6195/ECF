@@ -37,6 +37,7 @@ final class MailerService
      * Invia un'email HTML (+ fallback testo puro) tramite SMTP.
      *
      * @param string|string[] $recipients uno o più indirizzi email destinatari
+     * @param array<int, array{path: string, name: string, mime?: string}> $attachments
      * @throws \RuntimeException se SMTP non configurato o invio fallito
      */
     public function send(
@@ -44,7 +45,8 @@ final class MailerService
         string $subject,
         string $htmlBody,
         string $textBody,
-        ?string $replyTo = null
+        ?string $replyTo = null,
+        array $attachments = []
     ): void {
         if (!self::isConfigured()) {
             throw new \RuntimeException('Posta in uscita non configurata sul server (verifica MAIL_HOST e MAIL_FROM_ADDRESS in app/.env).');
@@ -117,6 +119,15 @@ final class MailerService
             $mail->Subject = $safeSubject;
             $mail->Body = $htmlBody;
             $mail->AltBody = $textBody;
+
+            // Allegati: [{path, name, mime}]. Un file mancante su disco non deve
+            // bloccare la notifica (i dati della submission arrivano comunque).
+            foreach ($attachments as $att) {
+                $path = (string) ($att['path'] ?? '');
+                if ($path !== '' && is_file($path)) {
+                    $mail->addAttachment($path, (string) ($att['name'] ?? basename($path)), PHPMailer::ENCODING_BASE64, (string) ($att['mime'] ?? ''));
+                }
+            }
 
             $mail->send();
         } catch (PhpMailerException $e) {
