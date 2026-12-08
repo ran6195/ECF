@@ -272,11 +272,8 @@ function removeField(i) {
 }
 
 // Applica lo style ricevuto dal backend MUTANDO l'oggetto form.style esistente,
-// invece di sostituirlo con uno nuovo (`form.style = hydrateStyle(...)`).
-// Bug osservato: dopo ogni salvataggio i campi della card "Stile" (StyleEditor,
-// legato a :style="form.style") smettevano di rispondere a click/digitazione,
-// mentre i campi legati direttamente a proprietà di primo livello di `form`
-// (Nome, Descrizione, mai riassegnate) continuavano a funzionare.
+// preservando l'identità del Proxy reattivo condiviso con StyleEditor e FormPreview
+// (passato via :form-style, MAI via :style che Vue 3 clona in _createVNode).
 function applyStyle(rawStyle) {
   const hydrated = hydrateStyle(rawStyle)
   Object.keys(form.style.theme).forEach((k) => {
@@ -686,7 +683,7 @@ onUnmounted(() => {
         <!-- TAB 3: STILE -->
         <section v-show="activeTab === 'style'" class="card">
           <h3 style="margin:0 0 14px">Stile e aspetto</h3>
-          <StyleEditor :style="form.style" />
+          <StyleEditor :form-style="form.style" />
         </section>
 
         <!-- TAB 4: INTEGRAZIONI & EMAIL -->
@@ -991,7 +988,7 @@ onUnmounted(() => {
 
         <div class="card preview-card">
           <div v-show="sideTab === 'preview'" class="preview-scroll">
-            <FormPreview :name="form.name" :description="form.description" :fields="form.fields" :style="form.style" />
+            <FormPreview :name="form.name" :description="form.description" :fields="form.fields" :form-style="form.style" />
           </div>
 
           <div v-if="form.uuid" v-show="sideTab === 'snippet'">

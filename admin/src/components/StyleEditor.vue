@@ -4,39 +4,43 @@ import { DEFAULT_THEME, FONT_OPTIONS, COLOR_FIELDS, ALIGN_OPTIONS } from '../the
 import { googleFontCssStack } from '../googleFonts'
 import GoogleFontPicker from './GoogleFontPicker.vue'
 
-// Mutiamo direttamente l'oggetto style reattivo del parent.
+// Mutiamo direttamente l'oggetto form.style reattivo del parent.
+// NOTA: la prop NON deve chiamarsi `style`! In Vue 3 `_createVNode()` tratta
+// qualunque prop chiamata `style` come attributo CSS inline ed esegue
+// `extend({}, style)` sui Proxy reattivi, creando una copia shallow scollegata
+// che fa perdere silenziosamente le modifiche a `customCss` al salvataggio.
 const props = defineProps({
-  style: { type: Object, required: true },
+  formStyle: { type: Object, required: true },
 })
 
 // Raggio bordo gestito come numero (px) ma memorizzato come stringa "8px".
 const radiusPx = computed({
   get() {
-    return parseInt(props.style.theme.radius, 10) || 0
+    return parseInt(props.formStyle.theme.radius, 10) || 0
   },
   set(v) {
     const n = Math.max(0, Math.min(40, Number(v) || 0))
-    props.style.theme.radius = `${n}px`
+    props.formStyle.theme.radius = `${n}px`
   },
 })
 
 // Larghezza: "100%" = piena (nessun limite), altrimenti cap di leggibilità in px.
 const isFullWidth = computed({
   get() {
-    return props.style.theme.maxWidth === '100%'
+    return props.formStyle.theme.maxWidth === '100%'
   },
   set(v) {
-    props.style.theme.maxWidth = v ? '100%' : `${maxWidthPx.value}px`
+    props.formStyle.theme.maxWidth = v ? '100%' : `${maxWidthPx.value}px`
   },
 })
 
 const maxWidthPx = computed({
   get() {
-    return parseInt(props.style.theme.maxWidth, 10) || 720
+    return parseInt(props.formStyle.theme.maxWidth, 10) || 720
   },
   set(v) {
     const n = Math.max(360, Math.min(1200, Number(v) || 720))
-    props.style.theme.maxWidth = `${n}px`
+    props.formStyle.theme.maxWidth = `${n}px`
   },
 })
 
@@ -44,28 +48,28 @@ const maxWidthPx = computed({
 // primario (comportamento di sempre). Il toggle attiva/disattiva l'override.
 const hasCustomSubmitBg = computed({
   get() {
-    return !!props.style.theme.submitBg
+    return !!props.formStyle.theme.submitBg
   },
   set(v) {
     if (v) {
-      props.style.theme.submitBg = props.style.theme.primary
+      props.formStyle.theme.submitBg = props.formStyle.theme.primary
     } else {
-      delete props.style.theme.submitBg
+      delete props.formStyle.theme.submitBg
     }
   },
 })
 
 function resetTheme() {
-  Object.assign(props.style.theme, { ...DEFAULT_THEME })
-  delete props.style.theme.submitBg
-  delete props.style.theme.googleFont
+  Object.assign(props.formStyle.theme, { ...DEFAULT_THEME })
+  delete props.formStyle.theme.submitBg
+  delete props.formStyle.theme.googleFont
 }
 
 // Selezionare un font di sistema dal menu spegne l'eventuale font Google attivo
 // (altrimenti il rendering lo riprenderebbe comunque: vedi FormRenderer::fontFamilyValue(),
 // che dà sempre precedenza a googleFont quando presente e valido).
 function onSystemFontChange() {
-  delete props.style.theme.googleFont
+  delete props.formStyle.theme.googleFont
 }
 
 // Selezionare un font Google imposta sia il nome "grezzo" (usato dal server per
@@ -73,10 +77,10 @@ function onSystemFontChange() {
 // chi legge fontFamily direttamente, es. un futuro export).
 function onGoogleFontChange(name) {
   if (name) {
-    props.style.theme.googleFont = name
-    props.style.theme.fontFamily = googleFontCssStack(name)
+    props.formStyle.theme.googleFont = name
+    props.formStyle.theme.fontFamily = googleFontCssStack(name)
   } else {
-    delete props.style.theme.googleFont
+    delete props.formStyle.theme.googleFont
   }
 }
 </script>
@@ -92,8 +96,8 @@ function onGoogleFontChange(name) {
       <div v-for="c in COLOR_FIELDS" :key="c.key" class="color-item">
         <label class="field-label small">{{ c.label }}</label>
         <div class="color-row">
-          <input type="color" v-model="style.theme[c.key]" class="color-swatch" />
-          <input type="text" v-model="style.theme[c.key]" class="color-hex" />
+          <input type="color" v-model="formStyle.theme[c.key]" class="color-swatch" />
+          <input type="text" v-model="formStyle.theme[c.key]" class="color-hex" />
         </div>
       </div>
     </div>
@@ -101,7 +105,7 @@ function onGoogleFontChange(name) {
     <div class="grid-2" style="margin-top:14px">
       <div>
         <label class="field-label small">Font di sistema</label>
-        <select v-model="style.theme.fontFamily" @change="onSystemFontChange">
+        <select v-model="formStyle.theme.fontFamily" @change="onSystemFontChange">
           <option v-for="f in FONT_OPTIONS" :key="f.value" :value="f.value">{{ f.label }}</option>
         </select>
       </div>
@@ -113,7 +117,7 @@ function onGoogleFontChange(name) {
 
     <div class="form-row" style="margin-top:14px">
       <label class="field-label small">Font Google (opzionale)</label>
-      <GoogleFontPicker :model-value="style.theme.googleFont || ''" @update:model-value="onGoogleFontChange" />
+      <GoogleFontPicker :model-value="formStyle.theme.googleFont || ''" @update:model-value="onGoogleFontChange" />
       <p class="muted small" style="margin-top:4px">
         Se impostato, sostituisce il font di sistema sopra; caricato direttamente dai server di Google Fonts.
       </p>
@@ -151,8 +155,8 @@ function onGoogleFontChange(name) {
           v-for="a in ALIGN_OPTIONS"
           :key="a.value"
           type="button"
-          :class="['align-btn', { active: style.theme.align === a.value }]"
-          @click="style.theme.align = a.value"
+          :class="['align-btn', { active: formStyle.theme.align === a.value }]"
+          @click="formStyle.theme.align = a.value"
         >{{ a.label }}</button>
       </div>
       <p class="muted small" style="margin:4px 0 0">
@@ -164,7 +168,7 @@ function onGoogleFontChange(name) {
       <label class="field-label small">Bottone di invio</label>
       <input
         type="text"
-        v-model="style.theme.submitLabel"
+        v-model="formStyle.theme.submitLabel"
         placeholder="Invia"
         maxlength="60"
       />
@@ -173,15 +177,15 @@ function onGoogleFontChange(name) {
         Usa un colore diverso dal primario per il bottone
       </label>
       <div v-if="hasCustomSubmitBg" class="color-row" style="margin-top:8px">
-        <input type="color" v-model="style.theme.submitBg" class="color-swatch" />
-        <input type="text" v-model="style.theme.submitBg" class="color-hex" />
+        <input type="color" v-model="formStyle.theme.submitBg" class="color-swatch" />
+        <input type="text" v-model="formStyle.theme.submitBg" class="color-hex" />
       </div>
     </div>
 
     <div class="form-row" style="margin-top:14px">
       <label class="field-label small">CSS avanzato (opzionale)</label>
       <textarea
-        v-model="style.customCss"
+        v-model="formStyle.customCss"
         rows="5"
         class="css-area"
         spellcheck="false"

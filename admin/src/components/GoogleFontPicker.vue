@@ -38,10 +38,33 @@ function clear() {
   emit('update:modelValue', '')
 }
 
+function commitTypedOrRevert() {
+  const trimmed = query.value.trim()
+  if (!trimmed) {
+    if (props.modelValue) emit('update:modelValue', '')
+    return
+  }
+  const exact = allNames.find((n) => n.toLowerCase() === trimmed.toLowerCase())
+  if (exact) {
+    query.value = exact
+    if (exact !== props.modelValue) emit('update:modelValue', exact)
+  } else {
+    query.value = props.modelValue || ''
+  }
+}
+
+function onEnter() {
+  commitTypedOrRevert()
+  open.value = false
+}
+
 // Chiusura ritardata per lasciare il tempo al click sulla lista di registrarsi
 // prima che il blur dell'input nasconda il dropdown.
 function onBlur() {
-  setTimeout(() => { open.value = false }, 150)
+  setTimeout(() => {
+    open.value = false
+    commitTypedOrRevert()
+  }, 150)
 }
 </script>
 
@@ -53,6 +76,7 @@ function onBlur() {
       placeholder="Cerca un font Google (es. Poppins, Playfair...)"
       @focus="open = true"
       @blur="onBlur"
+      @keydown.enter.prevent="onEnter"
     />
     <div v-if="open" class="font-picker-list">
       <button type="button" class="font-picker-item muted" @mousedown.prevent="clear">

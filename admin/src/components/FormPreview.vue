@@ -5,11 +5,13 @@ import { api } from '../api/client'
 // Anteprima FEDELE: chiede al backend l'HTML del form (stesso FormRenderer della
 // produzione) e lo inietta in uno Shadow DOM, così tema e CSS personalizzato
 // si vedono esattamente come sui siti terzi.
+// NOTA: la prop si chiama `formStyle` (non `style`) perché Vue 3 intercetta
+// qualunque prop chiamata `style` in `_createVNode()` e la clona come stile CSS inline.
 const props = defineProps({
   name: { type: String, default: '' },
   description: { type: String, default: '' },
   fields: { type: Array, default: () => [] },
-  style: { type: Object, default: () => ({}) },
+  formStyle: { type: Object, default: () => ({}) },
 })
 
 const host = ref(null)
@@ -21,7 +23,7 @@ function payload() {
   return {
     name: props.name,
     description: props.description,
-    style: props.style,
+    style: props.formStyle,
     fields: props.fields.map((f, i) => ({
       key: f.key,
       label: f.label,
