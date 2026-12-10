@@ -86,6 +86,7 @@ return (static function () {
         $group->post('/preview', [FormController::class, 'preview']);
         $group->get('/{id:[0-9]+}', [FormController::class, 'show']);
         $group->put('/{id:[0-9]+}', [FormController::class, 'update'])->add(new AuthMiddleware('edit_forms'));
+        $group->patch('/{id:[0-9]+}/status', [FormController::class, 'updateStatus'])->add(new AuthMiddleware('publish_forms'));
         $group->delete('/{id:[0-9]+}', [FormController::class, 'destroy'])->add(new AuthMiddleware('delete_forms'));
         $group->post('/{id:[0-9]+}/duplicate', [FormController::class, 'duplicate'])->add(new AuthMiddleware('create_forms'));
         $group->get('/{id:[0-9]+}/submissions', [SubmissionController::class, 'index']);
