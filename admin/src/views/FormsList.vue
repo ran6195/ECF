@@ -120,6 +120,11 @@ onMounted(load)
           <div class="flex wrap" style="gap:8px">
             <strong style="font-size:15.5px;color:var(--ed-ink)">{{ form.name }}</strong>
             <span class="badge" :class="form.status">{{ statusLabel(form.status) }}</span>
+            <span
+              v-if="form.status === 'active' && Array.isArray(form.warnings) && form.warnings.length"
+              class="badge draft"
+              :title="form.warnings.join(' ')"
+            >Senza notifiche</span>
           </div>
           <div class="muted small" style="margin-top:5px">
             ID: <code>{{ form.id }}</code> · UUID: <code>{{ form.uuid }}</code> · <strong>{{ form.submissions_count }}</strong> submission

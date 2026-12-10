@@ -626,6 +626,7 @@ final class FormDefinitionService
             'embed_url' => $embedUrl,
             'embed_snippet' => $embedSnippet,
             'admin_url' => $adminUrl,
+            'warnings' => $form->operationalWarnings(),
             'created_at' => optional($form->created_at)->toIso8601String(),
             'updated_at' => optional($form->updated_at)->toIso8601String(),
         ];

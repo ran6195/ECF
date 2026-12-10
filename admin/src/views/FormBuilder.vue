@@ -160,6 +160,17 @@ const activeIntegrationsCount = computed(() => {
   return n
 })
 
+const hasDeliveryChannel = computed(() => {
+  const hasNotifyRecipients = notifyRecipientsText.value
+    .split('\n')
+    .some((s) => s.trim() !== '')
+  const notifyReady = !!form.notify_enabled && hasNotifyRecipients
+  const brevoReady = !!form.brevo_enabled && brevoConfigured.value
+  return notifyReady || brevoReady
+})
+
+const activeWithoutDelivery = computed(() => form.status === 'active' && !hasDeliveryChannel.value)
+
 const activeAntiSpamCount = computed(() => {
   let n = 0
   if (form.spam_alert_enabled) n++
@@ -509,6 +520,21 @@ onUnmounted(() => {
 
     <div v-if="!canEdit" class="alert info small" style="margin-bottom:14px">
       Stai visualizzando questo form in <strong>sola lettura</strong> (ruolo Viewer). Puoi consultare la configurazione, lo snippet e le submission.
+    </div>
+
+    <div v-if="!loading && activeWithoutDelivery" class="alert warning small flex between wrap" style="margin-bottom:14px;gap:10px;align-items:center">
+      <span>
+        <strong>Nessuna notifica attiva su questo form pubblicato:</strong>
+        le nuove submission saranno salvate solo nel pannello ECF (né email né Brevo configurati).
+      </span>
+      <button
+        v-if="canEdit && activeTab !== 'integrations'"
+        type="button"
+        class="btn small secondary"
+        @click="activeTab = 'integrations'"
+      >
+        Configura notifiche →
+      </button>
     </div>
 
     <div v-if="loading" class="card muted">Caricamento configurazione form...</div>

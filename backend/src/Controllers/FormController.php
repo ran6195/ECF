@@ -42,6 +42,9 @@ final class FormController
                 'name' => $f->name,
                 'status' => $f->status,
                 'allowed_origins' => $f->allowed_origins,
+                'notify_active' => $f->notifyActive(),
+                'brevo_active' => $f->brevoActive(),
+                'warnings' => $f->operationalWarnings(),
                 'submissions_count' => $f->submissions_count,
                 'created_at' => optional($f->created_at)->toDateTimeString(),
             ]);

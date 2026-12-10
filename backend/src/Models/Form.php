@@ -227,6 +227,27 @@ class Form extends Model
             && is_string($this->autoresponder_body) && trim($this->autoresponder_body) !== '';
     }
 
+    /**
+     * Avvisi operativi non bloccanti sullo stato del form (usati in admin, API v1 e MCP).
+     *
+     * @return string[]
+     */
+    public function operationalWarnings(): array
+    {
+        if (!$this->isActive()) {
+            return [];
+        }
+
+        $warnings = [];
+        if (!$this->notifyActive() && !$this->brevoActive()) {
+            $warnings[] = $this->notify_enabled
+                ? 'Il form è attivo con le notifiche abilitate ma senza destinatari email configurati.'
+                : 'Il form è attivo ma non ha né notifiche email né sincronizzazione Brevo attive: le nuove submission saranno visibili solo nel pannello ECF.';
+        }
+
+        return $warnings;
+    }
+
     public function auditType(): string
     {
         return 'form';

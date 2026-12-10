@@ -253,4 +253,17 @@ final class FormRendererTest extends TestCase
         $this->assertStringNotContainsString(' min=', $html);
         $this->assertStringNotContainsString('data-ecf-exclude-weekends', $html);
     }
+
+    public function testRequiredCheckboxGroupRendersDataRequiredAttributeForClientValidation(): void
+    {
+        $form = Support::makeForm([
+            ['key' => 'servizi', 'label' => 'Servizi', 'type' => 'checkbox', 'required' => true, 'options' => ['A', 'B']],
+            ['key' => 'extra', 'label' => 'Extra', 'type' => 'checkbox', 'required' => false, 'options' => ['X']],
+        ]);
+
+        $html = (new FormRenderer())->render($form);
+
+        $this->assertStringContainsString('<fieldset class="ecf-field ecf-field-checkbox" data-ecf-required="1">', $html);
+        $this->assertStringContainsString('<fieldset class="ecf-field ecf-field-checkbox">', $html);
+    }
 }

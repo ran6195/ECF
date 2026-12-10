@@ -153,8 +153,9 @@ final class FormRenderer
 
         // I gruppi radio/checkbox usano <fieldset> con <legend> al posto di <label>.
         if (in_array($field->type, ['radio', 'checkbox'], true)) {
+            $reqDataAttr = $field->required ? ' data-ecf-required="1"' : '';
             return <<<HTML
-                  <fieldset class="ecf-field ecf-field-{$this->e($field->type)}"{$this->describedByAttr($helpId)}>
+                  <fieldset class="ecf-field ecf-field-{$this->e($field->type)}"{$reqDataAttr}{$this->describedByAttr($helpId)}>
                     <legend class="ecf-label">{$label}{$required}</legend>
                     {$control}
                     {$help}

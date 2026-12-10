@@ -126,6 +126,7 @@
     wireDateConstraints(form);
     wireLinkedDates(form);
     wireFileInputs(form);
+    wireClearErrorOnEdit(form);
     fillAutoFields(form);
 
     form.addEventListener('submit', function (event) {
@@ -134,6 +135,20 @@
     });
 
     return form;
+  }
+
+  // Rimuove l'errore visivo sul singolo campo non appena l'utente ricomincia a modificarlo.
+  function wireClearErrorOnEdit(form) {
+    function handleEdit(event) {
+      var target = event.target;
+      if (!target || !target.closest) return;
+      var container = target.closest('.ecf-field');
+      if (container && container.querySelector('.ecf-field-error')) {
+        clearFieldError(target);
+      }
+    }
+    form.addEventListener('input', handleEdit);
+    form.addEventListener('change', handleEdit);
   }
 
   // --- Vincoli data lato client (solo UX: l'autorità resta FormValidator lato server) ---
@@ -486,6 +501,128 @@
     });
   }
 
+  // --- Pre-validazione client-side (solo UX: l'autorità resta FormValidator lato server) ---
+  // Intercetta subito campi obbligatori vuoti e vincoli base prima del fetch,
+  // dando feedback istantaneo ed evitando round-trip 422 inutili nei log.
+  function validateFormClient(form, data) {
+    var errors = {};
+    var checkedRadios = {};
+
+    // 1. Gruppi checkbox obbligatori (nessun attributo HTML required sui singoli input).
+    form.querySelectorAll('fieldset.ecf-field-checkbox[data-ecf-required="1"]').forEach(function (fs) {
+      var boxes = fs.querySelectorAll('input[type="checkbox"]');
+      if (!boxes.length) return;
+      var anyChecked = false;
+      boxes.forEach(function (cb) { if (cb.checked) anyChecked = true; });
+      if (!anyChecked) {
+        var rawName = boxes[0].name || '';
+        var key = rawName.slice(-2) === '[]' ? rawName.slice(0, -2) : rawName;
+        if (key) {
+          errors[key] = boxes.length > 1 ? 'Seleziona almeno un\'opzione.' : 'Campo obbligatorio.';
+        }
+      }
+    });
+
+    // 2. Controlli standard (input, textarea, select).
+    form.querySelectorAll('input, textarea, select').forEach(function (el) {
+      var rawName = el.name;
+      if (!rawName || rawName === '_ecf_hp' || el.type === 'hidden') return;
+      var key = rawName.slice(-2) === '[]' ? rawName.slice(0, -2) : rawName;
+      if (errors[key]) return;
+
+      if (el.type === 'radio') {
+        if (checkedRadios[key]) return;
+        checkedRadios[key] = true;
+        var radios = form.querySelectorAll('input[type="radio"][name="' + key + '"]');
+        var isReq = false;
+        var anySel = false;
+        radios.forEach(function (r) {
+          if (r.required) isReq = true;
+          if (r.checked) anySel = true;
+        });
+        if (isReq && !anySel) {
+          errors[key] = 'Seleziona un\'opzione.';
+        }
+        return;
+      }
+
+      if (el.type === 'checkbox') {
+        if (el.required && !el.checked) {
+          var isPrivacy = !!(el.closest && el.closest('.ecf-field-privacy_consent'));
+          errors[key] = isPrivacy ? 'Devi accettare l\'informativa per proseguire.' : 'Campo obbligatorio.';
+        }
+        return;
+      }
+
+      if (el.type === 'file') {
+        if (el.required) {
+          var count = (el.__ecfFiles && el.__ecfFiles.length) || (el.files && el.files.length) || 0;
+          if (count === 0) {
+            errors[key] = 'Carica almeno un file.';
+          }
+        }
+        return;
+      }
+
+      var val = String(el.value == null ? '' : el.value).trim();
+      if (el.required && val === '') {
+        errors[key] = 'Campo obbligatorio.';
+        return;
+      }
+      if (val === '') return;
+
+      if (el.type === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(val)) {
+        errors[key] = 'Inserisci un indirizzo email valido.';
+        return;
+      }
+
+      var minLen = parseInt(el.getAttribute('minlength') || '0', 10);
+      if (minLen > 0 && val.length < minLen) {
+        errors[key] = 'Inserisci almeno ' + minLen + ' caratteri.';
+        return;
+      }
+
+      var maxLen = parseInt(el.getAttribute('maxlength') || '0', 10);
+      if (maxLen > 0 && val.length > maxLen) {
+        errors[key] = 'Massimo ' + maxLen + ' caratteri.';
+        return;
+      }
+
+      if (el.type === 'number') {
+        var num = Number(val);
+        if (isNaN(num)) {
+          errors[key] = 'Inserisci un numero valido.';
+          return;
+        }
+        var minAttr = el.getAttribute('min');
+        var maxAttr = el.getAttribute('max');
+        if (minAttr !== null && minAttr !== '' && num < Number(minAttr)) {
+          errors[key] = 'Il valore minimo consentito è ' + minAttr + '.';
+          return;
+        }
+        if (maxAttr !== null && maxAttr !== '' && num > Number(maxAttr)) {
+          errors[key] = 'Il valore massimo consentito è ' + maxAttr + '.';
+          return;
+        }
+      }
+
+      if (el.type === 'date') {
+        var minDate = el.getAttribute('min');
+        var maxDate = el.getAttribute('max');
+        if (minDate && val < minDate) {
+          errors[key] = 'La data non può essere precedente al ' + minDate + '.';
+          return;
+        }
+        if (maxDate && val > maxDate) {
+          errors[key] = 'La data non può essere successiva al ' + maxDate + '.';
+          return;
+        }
+      }
+    });
+
+    return errors;
+  }
+
   function submitForm(shadow, form, uuid) {
     clearErrors(shadow);
 
@@ -498,6 +635,22 @@
     // con più form reCAPTCHA nella stessa pagina Google lo rinomina con suffissi).
     if (form.__ecfRecaptchaWidgetId !== undefined && window.grecaptcha) {
       data['g-recaptcha-response'] = window.grecaptcha.getResponse(form.__ecfRecaptchaWidgetId);
+    }
+
+    var clientErrors = validateFormClient(form, data);
+    if (Object.keys(clientErrors).length > 0) {
+      renderErrors(shadow, form, clientErrors);
+      showMessage(messageBox, 'Controlla i campi evidenziati.', 'is-error');
+      var firstInvalid = form.querySelector('.is-invalid');
+      if (firstInvalid && typeof firstInvalid.focus === 'function') {
+        firstInvalid.focus();
+      }
+      return;
+    }
+
+    if (form.__ecfRecaptchaWidgetId !== undefined && window.grecaptcha && !data['g-recaptcha-response']) {
+      showMessage(messageBox, 'Completa la verifica reCAPTCHA prima di inviare.', 'is-error');
+      return;
     }
 
     if (button) button.disabled = true;

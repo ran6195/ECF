@@ -1108,4 +1108,53 @@ final class AuditLogTest extends TestCase
 
         $this->assertSame(1, AuditLog::where('action', 'form.updated')->count());
     }
+
+    // 20. Registro attività (JSON + CSV): recupera il nome reale storico dei form eliminati
+    public function testDeletedFormNameIsResolvedFromAuditHistoryInIndexAndCsv(): void
+    {
+        $super = $this->createUser(User::ROLE_SUPER_ADMIN, 'super@edysma.test');
+        $deletedFormId = 999;
+
+        AuditLog::create([
+            'created_at' => '2026-12-08 10:00:00.000',
+            'request_id' => AuditCleaner::ulid(),
+            'channel' => 'web',
+            'category' => 'change',
+            'action' => 'form.deleted',
+            'form_id' => $deletedFormId,
+            'subject_type' => 'form',
+            'subject_id' => $deletedFormId,
+            'subject_label' => 'Landing Promo 2026',
+            'outcome' => 'ok',
+        ]);
+        AuditLog::create([
+            'created_at' => '2026-12-08 10:00:01.000',
+            'request_id' => AuditCleaner::ulid(),
+            'channel' => 'web',
+            'category' => 'action',
+            'action' => 'DELETE /api/forms/{id:[0-9]+}',
+            'form_id' => $deletedFormId,
+            'outcome' => 'ok',
+        ]);
+
+        $app = $this->makeSlimApp(function (\Slim\App $app) {
+            $app->group('/api/audit-logs', function ($g) {
+                $g->get('', [AuditController::class, 'index']);
+                $g->get('/export', [AuditController::class, 'export']);
+            })->add(new AuthMiddleware('view_audit_logs'));
+        });
+
+        $resIndex = $app->handle($this->makeRequest('GET', "/api/audit-logs?form_id={$deletedFormId}", null, $super));
+        $this->assertSame(200, $resIndex->getStatusCode());
+        $items = json_decode((string) $resIndex->getBody(), true)['data']['items'] ?? [];
+        $this->assertCount(2, $items);
+        $this->assertSame('Landing Promo 2026 (eliminato)', $items[0]['form_name']);
+        $this->assertSame('Landing Promo 2026 (eliminato)', $items[1]['form_name']);
+
+        $resCsv = $app->handle($this->makeRequest('GET', "/api/audit-logs/export?form_id={$deletedFormId}", null, $super));
+        $this->assertSame(200, $resCsv->getStatusCode());
+        $csv = (string) $resCsv->getBody();
+        $this->assertStringContainsString('Landing Promo 2026 (eliminato)', $csv);
+        $this->assertStringNotContainsString('Form #999', $csv);
+    }
 }

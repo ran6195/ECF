@@ -39,8 +39,9 @@ final class AuditController
 
         $formsMap = Form::select(['id', 'name', 'status'])->orderBy('name')->get();
         $formNames = $formsMap->pluck('name', 'id')->all();
+        $deletedFormNames = $this->resolveDeletedFormNames($rows->pluck('form_id')->all(), $formNames);
 
-        $items = $rows->map(fn (AuditLog $row) => $this->serialize($row, $formNames))->values();
+        $items = $rows->map(fn (AuditLog $row) => $this->serialize($row, $formNames, $deletedFormNames))->values();
 
         return Response::success($response, [
             'items' => $items,
@@ -87,10 +88,11 @@ final class AuditController
             ->orderByDesc('id')
             ->limit($limit)
             ->get();
+        $deletedFormNames = $this->resolveDeletedFormNames($rows->pluck('form_id')->all(), $formNames);
 
         return Response::success($response, [
             'latest_id' => $latestId,
-            'items' => $rows->map(fn (AuditLog $r) => $this->serialize($r, $formNames))->values(),
+            'items' => $rows->map(fn (AuditLog $r) => $this->serialize($r, $formNames, $deletedFormNames))->values(),
         ]);
     }
 
@@ -105,6 +107,8 @@ final class AuditController
             ->orderByDesc('id');
 
         $formNames = Form::pluck('name', 'id')->all();
+        $exportFormIds = (clone $builder)->whereNotNull('form_id')->distinct()->pluck('form_id')->all();
+        $deletedFormNames = $this->resolveDeletedFormNames($exportFormIds, $formNames);
 
         $headers = [
             'id',
@@ -133,7 +137,7 @@ final class AuditController
         $stream = fopen('php://temp', 'r+');
         fputcsv($stream, $headers);
 
-        $builder->chunk(250, function ($chunk) use ($stream, $formNames) {
+        $builder->chunk(250, function ($chunk) use ($stream, $formNames, $deletedFormNames) {
             foreach ($chunk as $r) {
                 /** @var AuditLog $r */
                 fputcsv($stream, [
@@ -148,7 +152,7 @@ final class AuditController
                     $r->user_name ?? '',
                     $r->user_email ?? '',
                     AuditCatalog::roleLabel($r->user_role) ?? '',
-                    $r->form_id !== null ? ($formNames[$r->form_id] ?? "Form #{$r->form_id}") : '',
+                    $this->formatFormName($r, $formNames, $deletedFormNames) ?? '',
                     AuditCatalog::subjectLabel($r->subject_type) ?? '',
                     $r->subject_id ?? '',
                     $r->subject_label ?? '',
@@ -261,10 +265,80 @@ final class AuditController
     }
 
     /**
+     * Recupera dal registro storico l'ultimo nome noto (`subject_label`) dei form
+     * che non esistono più nella tabella `forms`, evitando di mostrare solo "Form #ID".
+     *
+     * @param array<int, mixed> $formIds
+     * @param array<int, string> $activeFormNames
+     * @return array<int, string>
+     */
+    private function resolveDeletedFormNames(array $formIds, array $activeFormNames): array
+    {
+        $missing = [];
+        foreach ($formIds as $id) {
+            if ($id === null) {
+                continue;
+            }
+            $intId = (int) $id;
+            if ($intId > 0 && !array_key_exists($intId, $activeFormNames)) {
+                $missing[$intId] = $intId;
+            }
+        }
+
+        if ($missing === []) {
+            return [];
+        }
+
+        $rows = AuditLog::query()
+            ->where('subject_type', 'form')
+            ->whereIn('form_id', array_values($missing))
+            ->whereNotNull('subject_label')
+            ->where('subject_label', '!=', '')
+            ->orderByDesc('id')
+            ->get(['form_id', 'subject_label']);
+
+        $resolved = [];
+        foreach ($rows as $row) {
+            $fid = (int) $row->form_id;
+            if (!isset($resolved[$fid])) {
+                $resolved[$fid] = (string) $row->subject_label;
+            }
+        }
+
+        return $resolved;
+    }
+
+    /**
      * @param array<int, string> $formNames
+     * @param array<int, string> $deletedFormNames
+     */
+    private function formatFormName(AuditLog $r, array $formNames, array $deletedFormNames): ?string
+    {
+        if ($r->form_id === null) {
+            return null;
+        }
+
+        $fid = (int) $r->form_id;
+        if (isset($formNames[$fid])) {
+            return $formNames[$fid];
+        }
+
+        $historical = $deletedFormNames[$fid]
+            ?? ($r->subject_type === 'form' && is_string($r->subject_label) && $r->subject_label !== '' ? $r->subject_label : null);
+
+        if ($historical !== null) {
+            return "{$historical} (eliminato)";
+        }
+
+        return "Form #{$fid}";
+    }
+
+    /**
+     * @param array<int, string> $formNames
+     * @param array<int, string> $deletedFormNames
      * @return array<string, mixed>
      */
-    private function serialize(AuditLog $r, array $formNames): array
+    private function serialize(AuditLog $r, array $formNames, array $deletedFormNames = []): array
     {
         return [
             'id' => $r->id,
@@ -282,7 +356,7 @@ final class AuditController
             'user_role' => $r->user_role,
             'user_role_label' => AuditCatalog::roleLabel($r->user_role),
             'form_id' => $r->form_id,
-            'form_name' => $r->form_id !== null ? ($formNames[$r->form_id] ?? "Form #{$r->form_id}") : null,
+            'form_name' => $this->formatFormName($r, $formNames, $deletedFormNames),
             'subject_type' => $r->subject_type,
             'subject_type_label' => AuditCatalog::subjectLabel($r->subject_type),
             'subject_id' => $r->subject_id,

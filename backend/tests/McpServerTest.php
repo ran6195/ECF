@@ -752,4 +752,46 @@ final class McpServerTest extends TestCase
         ], $noFormsToken);
         self::assertArrayHasKey('error', $this->decodeJson($resNoFormsRead));
     }
+
+    public function testActiveFormWithoutDeliveryChannelReturnsOperationalWarning(): void
+    {
+        $fullToken = $this->createApiKey(array_keys(ApiKey::SCOPES), 'Full Publisher');
+
+        // Form creato direttamente active senza notifiche né Brevo → warnings valorizzato
+        $resCreate = $this->sendMcp('POST', [
+            'jsonrpc' => '2.0',
+            'id' => 'w1',
+            'method' => 'tools/call',
+            'params' => [
+                'name' => 'create_form',
+                'arguments' => [
+                    'name' => 'Landing Senza Email',
+                    'status' => 'active',
+                    'fields' => [
+                        ['key' => 'email', 'label' => 'Email', 'type' => 'email', 'required' => true],
+                    ],
+                ],
+            ],
+        ], $fullToken);
+        $created = $this->decodeToolText($this->decodeJson($resCreate));
+        self::assertNotEmpty($created['warnings'] ?? []);
+        self::assertStringContainsString('notifiche email', $created['warnings'][0]);
+
+        // Attivando notifiche email con destinatario → warnings si azzera
+        $resUpdate = $this->sendMcp('POST', [
+            'jsonrpc' => '2.0',
+            'id' => 'w2',
+            'method' => 'tools/call',
+            'params' => [
+                'name' => 'update_form',
+                'arguments' => [
+                    'identifier' => (string) $created['id'],
+                    'notify_enabled' => true,
+                    'notify_recipients' => ['info@cliente.it'],
+                ],
+            ],
+        ], $fullToken);
+        $updated = $this->decodeToolText($this->decodeJson($resUpdate));
+        self::assertSame([], $updated['warnings'] ?? null);
+    }
 }
