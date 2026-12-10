@@ -319,6 +319,51 @@ final class FormController
         ], 'Stato del form aggiornato.');
     }
 
+    /**
+     * PATCH /api/forms/{id}/project → sposta un form in un altro progetto (o in "Senza progetto" con null)
+     * senza toccare campi, stile o segreti. Usato dal drag & drop in FormsList.
+     */
+    public function updateProject(Request $request, Response7 $response, array $args): Response7
+    {
+        $form = Form::find((int) $args['id']);
+        if ($form === null) {
+            return Response::error($response, 'Form non trovato.', 404);
+        }
+
+        $body = (array) ($request->getParsedBody() ?? []);
+        $rawProjectId = $body['project_id'] ?? null;
+        $projectId = null;
+        $projectName = null;
+
+        if ($rawProjectId !== null && $rawProjectId !== '') {
+            $parsed = $this->nullableInt($rawProjectId);
+            if ($parsed === null || $parsed < 1) {
+                return Response::validationError($response, [
+                    'project_id' => ['ID progetto non valido.'],
+                ]);
+            }
+            $project = Project::find($parsed);
+            if ($project === null) {
+                return Response::validationError($response, [
+                    'project_id' => ['Il progetto selezionato non esiste.'],
+                ]);
+            }
+            $projectId = (int) $project->id;
+            $projectName = $project->name;
+        }
+
+        if ($form->project_id !== $projectId) {
+            $form->project_id = $projectId;
+            $form->save();
+        }
+
+        return Response::success($response, [
+            'id' => $form->id,
+            'project_id' => $projectId,
+            'project_name' => $projectName,
+        ], $projectName !== null ? "Form spostato nel progetto «{$projectName}»." : 'Form spostato in «Senza progetto».');
+    }
+
     /** DELETE /api/forms/{id}. */
     public function destroy(Request $request, Response7 $response, array $args): Response7
     {

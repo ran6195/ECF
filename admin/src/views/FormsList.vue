@@ -35,16 +35,35 @@ const filteredForms = computed(() => {
 })
 
 const hasProjects = computed(() => projects.value.length > 0)
+const canDragForms = computed(() => can('edit_forms') && hasProjects.value && projectFilter.value === 'all')
+
+// Stato drag & drop per spostare rapidamente un form da un progetto all'altro.
+const draggingForm = ref(null)
+const dropTargetKey = ref(null)
+const movingFormId = ref(null)
 
 // Raggruppa i form filtrati per progetto (ordinati alfabeticamente, "Senza progetto" in fondo).
+// Mostra anche i progetti vuoti quando non ci sono filtri restrittivi, così funzionano subito come drop zone.
 const groupedForms = computed(() => {
   if (!hasProjects.value) {
     return [{ key: 'all', id: null, name: null, items: filteredForms.value }]
   }
 
   const byProject = new Map()
-  const unassigned = []
+  const showEmptyProjects = projectFilter.value === 'all' && statusFilter.value === 'all' && !query.value.trim()
 
+  if (showEmptyProjects || draggingForm.value) {
+    for (const p of projects.value) {
+      byProject.set(p.id, {
+        key: `p-${p.id}`,
+        id: p.id,
+        name: p.name,
+        items: [],
+      })
+    }
+  }
+
+  const unassigned = []
   for (const f of filteredForms.value) {
     if (f.project_id) {
       if (!byProject.has(f.project_id)) {
@@ -63,12 +82,83 @@ const groupedForms = computed(() => {
   }
 
   const groups = Array.from(byProject.values()).sort((a, b) => a.name.localeCompare(b.name, 'it'))
-  if (unassigned.length > 0) {
+  if (unassigned.length > 0 || (draggingForm.value && draggingForm.value.project_id !== null)) {
     groups.push({ key: 'none', id: null, name: 'Senza progetto', isUnassigned: true, items: unassigned })
   }
 
   return groups
 })
+
+function canDropOnGroup(group) {
+  if (!draggingForm.value) return false
+  const currentPid = draggingForm.value.project_id ?? null
+  const targetPid = group.id ?? null
+  return currentPid !== targetPid
+}
+
+function isDropTarget(group) {
+  return dropTargetKey.value === group.key && canDropOnGroup(group)
+}
+
+function onDragStart(event, form) {
+  if (!canDragForms.value) return
+  draggingForm.value = form
+  dropTargetKey.value = null
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('text/plain', String(form.id))
+  }
+}
+
+function onGroupDragOver(event, group) {
+  if (!canDropOnGroup(group)) return
+  event.preventDefault()
+  if (event.dataTransfer) {
+    event.dataTransfer.dropEffect = 'move'
+  }
+  dropTargetKey.value = group.key
+}
+
+function onDragEnd() {
+  draggingForm.value = null
+  dropTargetKey.value = null
+}
+
+async function onGroupDrop(event, group) {
+  event.preventDefault()
+  const form = draggingForm.value
+  draggingForm.value = null
+  dropTargetKey.value = null
+
+  if (!form || !canDragForms.value) return
+  const prevPid = form.project_id ?? null
+  const prevName = form.project_name ?? null
+  const nextPid = group.id ?? null
+  const nextName = group.id ? group.name : null
+
+  if (prevPid === nextPid) return
+
+  // Aggiornamento ottimistico + apertura automatica del gruppo destinazione se era compresso.
+  form.project_id = nextPid
+  form.project_name = nextName
+  collapsedGroups[group.key] = false
+  movingFormId.value = form.id
+
+  try {
+    await api.patch(`/api/forms/${form.id}/project`, { project_id: nextPid })
+    toast.success(
+      nextName
+        ? `Form «${form.name}» spostato in «${nextName}».`
+        : `Form «${form.name}» spostato in «Senza progetto».`
+    )
+  } catch (e) {
+    form.project_id = prevPid
+    form.project_name = prevName
+    toast.error(e.message || 'Impossibile spostare il form.')
+  } finally {
+    movingFormId.value = null
+  }
+}
 
 function toggleGroup(key) {
   collapsedGroups[key] = !collapsedGroups[key]
@@ -233,13 +323,27 @@ onUnmounted(() => {
       <router-link class="btn small" :to="{ name: 'form-new' }">+ Nuovo form</router-link>
     </div>
 
-    <div v-else-if="!filteredForms.length" class="card empty-state">
+    <div v-else-if="!filteredForms.length && !groupedForms.length" class="card empty-state">
       <strong>Nessun risultato</strong>
       <p class="muted small" style="margin:4px 0 0">Prova a cambiare filtro o testo di ricerca.</p>
     </div>
 
     <template v-else>
-      <section v-for="group in groupedForms" :key="group.key" class="project-group">
+      <p v-if="canDragForms" class="muted small dnd-hint">
+        Suggerimento: trascina un form su un altro progetto per spostarlo rapidamente.
+      </p>
+
+      <section
+        v-for="group in groupedForms"
+        :key="group.key"
+        class="project-group"
+        :class="{
+          'is-drop-active': !!draggingForm && canDropOnGroup(group),
+          'is-drop-target': isDropTarget(group),
+        }"
+        @dragover="onGroupDragOver($event, group)"
+        @drop="onGroupDrop($event, group)"
+      >
         <div v-if="group.name !== null" class="project-group-head">
           <button
             type="button"
@@ -263,6 +367,7 @@ onUnmounted(() => {
             </svg>
             <span class="project-group-name" :class="{ 'is-unassigned': group.isUnassigned }">{{ group.name }}</span>
             <span class="badge disabled">{{ group.items.length }}</span>
+            <span v-if="isDropTarget(group)" class="badge info">Rilascia qui</span>
           </button>
           <router-link
             v-if="group.id && can('create_forms')"
@@ -274,8 +379,39 @@ onUnmounted(() => {
         </div>
 
         <div v-show="!collapsedGroups[group.key]">
-          <div v-for="form in group.items" :key="form.id" class="card form-item">
+          <div v-if="!group.items.length" class="empty-project-drop muted small">
+            {{ group.isUnassigned ? 'Trascina qui un form per rimuoverlo dal progetto.' : 'Nessun form in questo progetto — trascina qui un form per assegnarlo.' }}
+          </div>
+
+          <div
+            v-for="form in group.items"
+            :key="form.id"
+            class="card form-item"
+            :class="{
+              'is-draggable': canDragForms,
+              'is-dragging': draggingForm?.id === form.id,
+              'is-moving': movingFormId === form.id,
+            }"
+            :draggable="canDragForms"
+            @dragstart="onDragStart($event, form)"
+            @dragend="onDragEnd"
+          >
             <div class="form-row">
+              <span
+                v-if="canDragForms"
+                class="drag-grip"
+                title="Trascina su un progetto per spostare il form"
+                aria-hidden="true"
+              >
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
+                  <circle cx="5.5" cy="3.5" r="1.3" />
+                  <circle cx="10.5" cy="3.5" r="1.3" />
+                  <circle cx="5.5" cy="8" r="1.3" />
+                  <circle cx="10.5" cy="8" r="1.3" />
+                  <circle cx="5.5" cy="12.5" r="1.3" />
+                  <circle cx="10.5" cy="12.5" r="1.3" />
+                </svg>
+              </span>
               <div class="form-info">
                 <div class="form-title-row">
                   <router-link
@@ -491,6 +627,62 @@ onUnmounted(() => {
 }
 .project-group {
   margin-bottom: 18px;
+  border: 2px solid transparent;
+  border-radius: var(--ed-r-md, 10px);
+  padding: 4px;
+  margin-left: -6px;
+  margin-right: -6px;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+.project-group.is-drop-active {
+  border-style: dashed;
+  border-color: var(--ed-line);
+}
+.project-group.is-drop-target {
+  border-style: dashed;
+  border-color: var(--ed-brand);
+  background: var(--ed-brand-soft);
+}
+.dnd-hint {
+  margin: -4px 0 12px;
+}
+.empty-project-drop {
+  padding: 14px 16px;
+  border: 1.5px dashed var(--ed-line);
+  border-radius: var(--ed-r-sm);
+  text-align: center;
+  background: var(--ed-bg);
+}
+.project-group.is-drop-target .empty-project-drop {
+  border-color: var(--ed-brand);
+  color: var(--ed-brand);
+}
+.form-item.is-draggable {
+  cursor: grab;
+}
+.form-item.is-draggable:active {
+  cursor: grabbing;
+}
+.form-item.is-dragging {
+  opacity: 0.45;
+  border-style: dashed;
+  border-color: var(--ed-brand);
+}
+.form-item.is-moving {
+  opacity: 0.7;
+}
+.drag-grip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ed-faint);
+  flex: none;
+  margin-left: -4px;
+  margin-right: -4px;
+  transition: color 0.15s ease;
+}
+.form-item.is-draggable:hover .drag-grip {
+  color: var(--ed-muted);
 }
 .project-group-head {
   display: flex;

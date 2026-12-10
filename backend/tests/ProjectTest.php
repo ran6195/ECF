@@ -283,6 +283,7 @@ final class ProjectTest extends TestCase
             $group->get('', [FormController::class, 'index']);
             $group->post('', [FormController::class, 'store'])->add(new AuthMiddleware('create_forms'));
             $group->get('/{id:[0-9]+}', [FormController::class, 'show']);
+            $group->patch('/{id:[0-9]+}/project', [FormController::class, 'updateProject'])->add(new AuthMiddleware('edit_forms'));
         })->add(new FormAccessMiddleware())->add(new AuthMiddleware());
 
         $app->get('/api/submissions', [SubmissionController::class, 'all'])->add(new AuthMiddleware('view_all_submissions'));
@@ -529,5 +530,46 @@ final class ProjectTest extends TestCase
         $projectsRes = json_decode((string) $this->json($resMcpRes)['result']['contents'][0]['text'], true);
         self::assertCount(1, $projectsRes['projects']);
         self::assertSame('Mira Arredo Bagno', $projectsRes['projects'][0]['name']);
+    }
+
+    public function testPatchFormProjectMovesFormBetweenProjectsAndEnforcesRbac(): void
+    {
+        $editor = $this->createUser(User::ROLE_EDITOR, 'editor@edysma.test');
+        $viewer = $this->createUser(User::ROLE_VIEWER, 'viewer@edysma.test');
+
+        $projA = Project::create(['name' => 'Progetto A']);
+        $projB = Project::create(['name' => 'Progetto B']);
+        $form = Form::create([
+            'project_id' => $projA->id,
+            'uuid' => '66666666-6666-4666-8666-666666666666',
+            'name' => 'Form Mobile',
+            'status' => 'draft',
+        ]);
+
+        // Viewer (senza edit_forms) → 403
+        self::assertSame(
+            403,
+            $this->jwtRequest($viewer, 'PATCH', "/api/forms/{$form->id}/project", ['project_id' => $projB->id])->getStatusCode()
+        );
+
+        // Progetto inesistente → 422
+        self::assertSame(
+            422,
+            $this->jwtRequest($editor, 'PATCH', "/api/forms/{$form->id}/project", ['project_id' => 99999])->getStatusCode()
+        );
+
+        // Sposta da Progetto A a Progetto B → 200
+        $resMove = $this->jwtRequest($editor, 'PATCH', "/api/forms/{$form->id}/project", ['project_id' => $projB->id]);
+        self::assertSame(200, $resMove->getStatusCode());
+        $moveData = $this->json($resMove)['data'];
+        self::assertSame($projB->id, $moveData['project_id']);
+        self::assertSame('Progetto B', $moveData['project_name']);
+        self::assertSame($projB->id, (int) Form::find($form->id)->project_id);
+
+        // Sposta in "Senza progetto" (null) → 200
+        $resUnassign = $this->jwtRequest($editor, 'PATCH', "/api/forms/{$form->id}/project", ['project_id' => null]);
+        self::assertSame(200, $resUnassign->getStatusCode());
+        self::assertNull($this->json($resUnassign)['data']['project_id']);
+        self::assertNull(Form::find($form->id)->project_id);
     }
 }
