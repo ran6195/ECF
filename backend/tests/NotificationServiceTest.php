@@ -191,4 +191,102 @@ final class NotificationServiceTest extends TestCase
         $this->assertStringContainsString('<table', $auto['html']);
         $this->assertStringContainsString('Nome: Francesco', $auto['text']);
     }
+
+    public function testNotificationSupportsCustomBodyWithPlaceholdersAndSummary(): void
+    {
+        $form = Support::makeForm(
+            [
+                ['key' => 'nome', 'label' => 'Nome', 'type' => 'text'],
+                ['key' => 'email', 'label' => 'Email', 'type' => 'email'],
+                ['key' => 'allegato', 'label' => 'Allegato', 'type' => 'file'],
+            ],
+            [
+                'name' => 'Contatti',
+                'notify_enabled' => true,
+                'notify_recipients' => ['info@edysma.com'],
+                'notify_body' => "Ciao team,\nnuova richiesta da {nome} sul form {form_name}.\n\n{riepilogo}",
+            ]
+        );
+
+        $msg = (new NotificationService())->buildNotification(
+            $form,
+            [
+                'nome' => '<b>Giulia</b>',
+                'email' => 'giulia@esempio.it',
+                'allegato' => ['brochure.pdf'],
+            ],
+            'https://www.cliente.it/contatti',
+            '10/12/2026 16:00',
+            [
+                ['field_key' => 'allegato', 'name' => 'brochure.pdf', 'url' => 'https://ecf.edysma.com/api/files/1?sig=abc'],
+            ]
+        );
+
+        // Il testo personalizzato sostituisce l'intro standard
+        $this->assertStringNotContainsString('È stata ricevuta una nuova compilazione', $msg['html']);
+        $this->assertStringContainsString('nuova richiesta da &lt;b&gt;Giulia&lt;/b&gt; sul form Contatti.', $msg['html']);
+        $this->assertStringNotContainsString('<b>Giulia</b>', $msg['html']);
+        $this->assertStringNotContainsString('{riepilogo}', $msg['html']);
+        // {riepilogo} include la tabella e i link firmati ai file
+        $this->assertStringContainsString('<table', $msg['html']);
+        $this->assertStringContainsString('https://ecf.edysma.com/api/files/1?sig=abc', $msg['html']);
+        $this->assertStringContainsString('scaricabili dai link sopra', $msg['html']);
+        // Footer metadata preservato
+        $this->assertStringContainsString('10/12/2026 16:00', $msg['html']);
+        $this->assertStringContainsString('https://www.cliente.it/contatti', $msg['html']);
+        // Plain text coerente
+        $this->assertStringContainsString('nuova richiesta da <b>Giulia</b> sul form Contatti.', $msg['text']);
+        $this->assertStringContainsString('Email: giulia@esempio.it', $msg['text']);
+        $this->assertStringContainsString('Pagina: https://www.cliente.it/contatti', $msg['text']);
+    }
+
+    public function testNotificationCustomBodyWithoutSummaryStillExposesSignedFileLinks(): void
+    {
+        $form = Support::makeForm(
+            [
+                ['key' => 'nome', 'label' => 'Nome', 'type' => 'text'],
+                ['key' => 'cv', 'label' => 'CV', 'type' => 'file'],
+            ],
+            [
+                'name' => 'Candidature',
+                'notify_enabled' => true,
+                'notify_recipients' => ['hr@edysma.com'],
+                'notify_body' => 'Nuova candidatura ricevuta da {nome}.',
+            ]
+        );
+
+        $msg = (new NotificationService())->buildNotification(
+            $form,
+            ['nome' => 'Luca', 'cv' => ['cv.pdf']],
+            null,
+            '10/12/2026 16:15',
+            [
+                ['field_key' => 'cv', 'name' => 'cv.pdf', 'url' => 'https://ecf.edysma.com/api/files/7?sig=xyz'],
+            ]
+        );
+
+        $this->assertStringContainsString('Nuova candidatura ricevuta da Luca.', $msg['html']);
+        // Nessuna tabella di riepilogo nel corpo, ma il link firmato resta accessibile nel footer
+        $this->assertStringNotContainsString('<th ', $msg['html']);
+        $this->assertStringContainsString('https://ecf.edysma.com/api/files/7?sig=xyz', $msg['html']);
+        $this->assertStringContainsString('cv.pdf', $msg['html']);
+        $this->assertStringNotContainsString('scaricabili dai link sopra', $msg['html']);
+        $this->assertStringContainsString('cv.pdf — https://ecf.edysma.com/api/files/7?sig=xyz', $msg['text']);
+    }
+
+    public function testNotificationBlankCustomBodyFallsBackToDefaultSummary(): void
+    {
+        $form = Support::makeForm(
+            [['key' => 'nome', 'label' => 'Nome', 'type' => 'text']],
+            [
+                'name' => 'Contatti',
+                'notify_body' => "   \n  ",
+            ]
+        );
+
+        $msg = (new NotificationService())->buildNotification($form, ['nome' => 'Marco']);
+
+        $this->assertStringContainsString('È stata ricevuta una nuova compilazione per il form', $msg['html']);
+        $this->assertStringContainsString('Nuova compilazione ricevuta per: Contatti', $msg['text']);
+    }
 }

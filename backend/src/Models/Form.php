@@ -27,6 +27,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property array|null $notify_recipients
  * @property string|null $notify_subject
  * @property string|null $notify_reply_to_field
+ * @property string|null $notify_body
  * @property bool $autoresponder_enabled
  * @property string|null $autoresponder_email_field
  * @property string|null $autoresponder_subject
@@ -64,6 +65,7 @@ class Form extends Model
         'notify_recipients',
         'notify_subject',
         'notify_reply_to_field',
+        'notify_body',
         'autoresponder_enabled',
         'autoresponder_email_field',
         'autoresponder_subject',

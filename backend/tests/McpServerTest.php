@@ -71,6 +71,7 @@ final class McpServerTest extends TestCase
             $t->text('notify_recipients')->nullable();
             $t->string('notify_subject', 190)->nullable();
             $t->string('notify_reply_to_field', 100)->nullable();
+            $t->text('notify_body')->nullable();
             $t->boolean('autoresponder_enabled')->default(false);
             $t->string('autoresponder_email_field', 100)->nullable();
             $t->string('autoresponder_subject', 190)->nullable();

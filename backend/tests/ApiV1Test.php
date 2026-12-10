@@ -37,6 +37,7 @@ final class ApiV1Test extends TestCase
             'notify_enabled' => true,
             'notify_recipients' => ['team@esempio.it'],
             'notify_reply_to_field' => 'email',
+            'notify_body' => "Nuovo contatto da {nome}.\n\n{riepilogo}",
             'autoresponder_enabled' => true,
             'autoresponder_email_field' => 'email',
             'autoresponder_subject' => 'Conferma ricezione',

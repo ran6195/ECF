@@ -178,17 +178,41 @@ final class NotificationService
             }
         }
 
-        $tableHtml = $this->renderSummaryTableHtml($form, $payload, $files);
-        $summaryText = $this->renderSummaryText($form, $payload, $files);
+        $customBodyTpl = is_string($form->notify_body) ? trim($form->notify_body) : '';
+        $hasCustomBody = $customBodyTpl !== '';
+
+        if ($hasCustomBody) {
+            $rendered = $this->renderCustomBody($customBodyTpl, $form, $payload, $files);
+            $hasSummary = $rendered['has_summary'];
+        } else {
+            $tableHtml = $this->renderSummaryTableHtml($form, $payload, $files);
+            $summaryText = $this->renderSummaryText($form, $payload, $files);
+            $hasSummary = true;
+        }
 
         $metaPartsHtml = [];
         $metaPartsText = [];
         if ($files !== []) {
-            $linked = array_filter($files, static fn (array $f) => !empty($f['url']));
+            $linked = array_values(array_filter($files, static fn (array $f) => !empty($f['url'])));
             if ($linked !== []) {
                 $until = date('d/m/Y', time() + FileStorage::SIGNED_LINK_TTL);
-                $metaPartsHtml[] = '<strong>File:</strong> ' . $this->e("scaricabili dai link sopra fino al {$until}, poi dal pannello ECF");
-                $metaPartsText[] = "File: scaricabili dai link sopra fino al {$until}, poi dal pannello ECF";
+                if ($hasSummary) {
+                    $metaPartsHtml[] = '<strong>File:</strong> ' . $this->e("scaricabili dai link sopra fino al {$until}, poi dal pannello ECF");
+                    $metaPartsText[] = "File: scaricabili dai link sopra fino al {$until}, poi dal pannello ECF";
+                } else {
+                    // Senza {riepilogo} i link firmati non compaiono nel corpo: li includiamo
+                    // nel footer così i destinatari non perdono l'accesso ai file caricati.
+                    $linksHtml = implode(', ', array_map(
+                        fn (array $f) => '<a href="' . $this->e((string) $f['url']) . '" style="color:#4f46e5;">' . $this->e((string) $f['name']) . '</a>',
+                        $linked
+                    ));
+                    $metaPartsHtml[] = '<strong>File:</strong> ' . $linksHtml . ' ' . $this->e("(scaricabili fino al {$until}, poi dal pannello ECF)");
+                    $linksText = implode("\n  ", array_map(
+                        static fn (array $f) => (string) $f['name'] . ' — ' . (string) $f['url'],
+                        $linked
+                    ));
+                    $metaPartsText[] = "File (scaricabili fino al {$until}, poi dal pannello ECF):\n  {$linksText}";
+                }
             } else {
                 $metaPartsHtml[] = '<strong>File:</strong> ' . $this->e(count($files) . ' allegati a questa email');
                 $metaPartsText[] = 'File: ' . count($files) . ' allegati a questa email';
@@ -206,14 +230,22 @@ final class NotificationService
             ? '<p style="margin:18px 0 0;padding-top:12px;border-top:1px solid #e5e7eb;color:#6b7280;font-size:12px;line-height:1.6;">' . implode('<br>', $metaPartsHtml) . '</p>'
             : '';
 
-        $introHtml = '<p style="margin:0 0 16px;color:#374151;">È stata ricevuta una nuova compilazione per il form <strong>' . $this->e($form->name) . '</strong>:</p>';
-        $html = $this->wrapHtml($form->name, $introHtml . $tableHtml . $metaHtml);
+        if ($hasCustomBody) {
+            $html = $this->wrapHtml($form->name, $rendered['html'] . $metaHtml);
+            $text = $rendered['text'];
+            if ($metaPartsText !== []) {
+                $text = rtrim($text) . "\n\n" . str_repeat('-', 40) . "\n" . implode("\n", $metaPartsText) . "\n";
+            }
+        } else {
+            $introHtml = '<p style="margin:0 0 16px;color:#374151;">È stata ricevuta una nuova compilazione per il form <strong>' . $this->e($form->name) . '</strong>:</p>';
+            $html = $this->wrapHtml($form->name, $introHtml . $tableHtml . $metaHtml);
 
-        $text = "Nuova compilazione ricevuta per: {$form->name}\n"
-            . str_repeat('-', 40) . "\n"
-            . $summaryText;
-        if ($metaPartsText !== []) {
-            $text .= "\n" . str_repeat('-', 40) . "\n" . implode("\n", $metaPartsText) . "\n";
+            $text = "Nuova compilazione ricevuta per: {$form->name}\n"
+                . str_repeat('-', 40) . "\n"
+                . $summaryText;
+            if ($metaPartsText !== []) {
+                $text .= "\n" . str_repeat('-', 40) . "\n" . implode("\n", $metaPartsText) . "\n";
+            }
         }
 
         return [
@@ -247,36 +279,51 @@ final class NotificationService
             : self::DEFAULT_AUTORESPONDER_SUBJECT;
         $subject = $this->stripNewlines($this->interpolate($subjectTpl, $form, $payload, false));
 
-        $bodyTpl = (string) ($form->autoresponder_body ?? '');
+        $rendered = $this->renderCustomBody((string) ($form->autoresponder_body ?? ''), $form, $payload);
+        $html = $this->wrapHtml($form->name, $rendered['html']);
 
-        // Segnaposto speciale {riepilogo} (supporta anche {Riepilogo}, { riepilogo }, {{riepilogo}}):
-        // in HTML inserisce la tabella dei campi, in testo puro l'elenco "Label: valore".
-        // Il resto del testo è escapato prima della sostituzione così l'input utente non può mai iniettare HTML.
+        return [
+            'to' => $to,
+            'subject' => $subject,
+            'html' => $html,
+            'text' => $rendered['text'],
+        ];
+    }
+
+    /**
+     * Renderizza un corpo email personalizzato (usato da notifica e autoresponder).
+     * Supporta `{form_name}`, `{chiave_campo}` e il segnaposto speciale `{riepilogo}`
+     * (anche `{Riepilogo}`, `{ riepilogo }`, `{{riepilogo}}`).
+     * Tutto il testo è escapato prima della sostituzione così l'input utente non può iniettare HTML.
+     *
+     * @param array<string, mixed> $payload
+     * @param array<int, array{field_key: string, name: string, url: ?string}> $files
+     * @return array{html: string, text: string, has_summary: bool}
+     */
+    private function renderCustomBody(string $bodyTpl, Form $form, array $payload, array $files = []): array
+    {
         $summaryPattern = '/(?:\{\{\s*riepilogo\s*\}\}|\{\s*riepilogo\s*\})/i';
-        $summaryMarker = '__ECF_SUMMARY_BLOCK__';
+        $summaryMarker = '__ECF_SUMMARY_' . bin2hex(random_bytes(8)) . '__';
         $hasSummary = preg_match($summaryPattern, $bodyTpl) === 1;
         $bodyForHtml = $hasSummary ? (string) preg_replace($summaryPattern, $summaryMarker, $bodyTpl) : $bodyTpl;
 
         $escapedBody = $this->interpolate($this->e($bodyForHtml), $form, $payload, true);
         $formattedHtml = '<div style="color:#1f2937;font-size:15px;line-height:1.6;">' . nl2br($escapedBody, false) . '</div>';
         if ($hasSummary) {
-            $tableHtml = '<div style="margin:16px 0;">' . $this->renderSummaryTableHtml($form, $payload) . '</div>';
+            $tableHtml = '<div style="margin:16px 0;">' . $this->renderSummaryTableHtml($form, $payload, $files) . '</div>';
             $formattedHtml = str_replace($summaryMarker, $tableHtml, $formattedHtml);
         }
-
-        $html = $this->wrapHtml($form->name, $formattedHtml);
 
         $bodyForText = $hasSummary ? (string) preg_replace($summaryPattern, $summaryMarker, $bodyTpl) : $bodyTpl;
         $textBody = $this->interpolate($bodyForText, $form, $payload, false);
         if ($hasSummary) {
-            $textBody = str_replace($summaryMarker, "\n" . $this->renderSummaryText($form, $payload), $textBody);
+            $textBody = str_replace($summaryMarker, "\n" . $this->renderSummaryText($form, $payload, $files), $textBody);
         }
 
         return [
-            'to' => $to,
-            'subject' => $subject,
-            'html' => $html,
+            'html' => $formattedHtml,
             'text' => $textBody,
+            'has_summary' => $hasSummary,
         ];
     }
 

@@ -107,6 +107,7 @@ CREATE TABLE IF NOT EXISTS `forms` (
   `notify_recipients` JSON NULL,
   `notify_subject` VARCHAR(190) NULL,
   `notify_reply_to_field` VARCHAR(100) NULL,
+  `notify_body` TEXT NULL,
   `autoresponder_enabled` TINYINT(1) NOT NULL DEFAULT 0,
   `autoresponder_email_field` VARCHAR(100) NULL,
   `autoresponder_subject` VARCHAR(190) NULL,

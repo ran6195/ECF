@@ -42,6 +42,7 @@ const form = reactive({
   notify_recipients: [],
   notify_subject: '',
   notify_reply_to_field: '',
+  notify_body: '',
   autoresponder_enabled: false,
   autoresponder_email_field: '',
   autoresponder_subject: '',
@@ -118,20 +119,25 @@ const placeholderChips = computed(() => {
   return chips
 })
 
-const autoresponderBodyChips = computed(() => [
+const bodyPlaceholderChips = computed(() => [
   ...placeholderChips.value,
   { token: '{riepilogo}', label: 'Tabella riepilogo' },
 ])
 
+const notifyBodyEl = ref(null)
 const autoresponderBodyEl = ref(null)
 
 function insertPlaceholder(targetField, token) {
-  if (targetField === 'autoresponder_body' && autoresponderBodyEl.value) {
-    const el = autoresponderBodyEl.value
-    const current = String(form.autoresponder_body || '')
+  const textareaRef = targetField === 'notify_body'
+    ? notifyBodyEl
+    : (targetField === 'autoresponder_body' ? autoresponderBodyEl : null)
+
+  if (textareaRef && textareaRef.value) {
+    const el = textareaRef.value
+    const current = String(form[targetField] || '')
     const start = el.selectionStart ?? current.length
     const end = el.selectionEnd ?? current.length
-    form.autoresponder_body = current.slice(0, start) + token + current.slice(end)
+    form[targetField] = current.slice(0, start) + token + current.slice(end)
     requestAnimationFrame(() => {
       el.focus()
       const pos = start + token.length
@@ -312,6 +318,7 @@ async function load() {
     const { style, fields, ...rest } = res.data
     Object.assign(form, rest, {
       notify_reply_to_field: rest.notify_reply_to_field || '',
+      notify_body: rest.notify_body || '',
       autoresponder_email_field: rest.autoresponder_email_field || '',
       spam_alert_enabled: rest.spam_alert_enabled ?? true,
       spam_alert_threshold: rest.spam_alert_threshold ?? 5,
@@ -365,6 +372,7 @@ function buildPayload() {
     notify_recipients: notifyRecipients.length ? notifyRecipients : null,
     notify_subject: form.notify_subject || null,
     notify_reply_to_field: form.notify_reply_to_field || null,
+    notify_body: form.notify_body || null,
     autoresponder_enabled: !!form.autoresponder_enabled,
     autoresponder_email_field: form.autoresponder_email_field || null,
     autoresponder_subject: form.autoresponder_subject || null,
@@ -404,6 +412,7 @@ async function save() {
     const { style, fields, ...rest } = res.data
     Object.assign(form, rest, {
       notify_reply_to_field: rest.notify_reply_to_field || '',
+      notify_body: rest.notify_body || '',
       autoresponder_email_field: rest.autoresponder_email_field || '',
       spam_alert_enabled: rest.spam_alert_enabled ?? true,
       spam_alert_threshold: rest.spam_alert_threshold ?? 5,
@@ -715,6 +724,18 @@ onUnmounted(() => {
                 <div class="form-row">
                   <label class="field-label small">Oggetto (opzionale)</label>
                   <input v-model="form.notify_subject" placeholder="Nuova richiesta da {form_name}" />
+                  <div class="placeholder-chips" style="margin-top:6px">
+                    <button
+                      v-for="c in placeholderChips"
+                      :key="`ns-${c.token}`"
+                      type="button"
+                      class="ph-chip"
+                      :title="`Inserisci ${c.token} (${c.label}) nell'oggetto`"
+                      @click="insertPlaceholder('notify_subject', c.token)"
+                    >
+                      <code>{{ c.token }}</code>
+                    </button>
+                  </div>
                 </div>
                 <div class="form-row">
                   <label class="field-label small">Reply-To (opzionale)</label>
@@ -724,19 +745,26 @@ onUnmounted(() => {
                   </select>
                 </div>
               </div>
-              <div class="placeholder-bar">
-                <span class="muted small">Segnaposto disponibili (clicca per inserire nell'oggetto):</span>
-                <div class="placeholder-chips">
-                  <button
-                    v-for="c in placeholderChips"
-                    :key="`ns-${c.token}`"
-                    type="button"
-                    class="ph-chip"
-                    :title="`Inserisci ${c.token} (${c.label})`"
-                    @click="insertPlaceholder('notify_subject', c.token)"
-                  >
-                    <code>{{ c.token }}</code>
-                  </button>
+              <div class="form-row" style="margin-bottom:0">
+                <label class="field-label small">Testo del messaggio (opzionale)</label>
+                <textarea ref="notifyBodyEl" v-model="form.notify_body" rows="4" placeholder="Nuova richiesta ricevuta da {nome} ({email}).&#10;&#10;{riepilogo}"></textarea>
+                <p class="muted small" style="margin:4px 0 6px">
+                  Se vuoto viene inviato il riepilogo standard di tutti i campi. Inserisci <code>{riepilogo}</code> dove vuoi includere la tabella dei dati.
+                </p>
+                <div class="placeholder-bar">
+                  <span class="muted small">Segnaposto disponibili (clicca per inserire nel testo):</span>
+                  <div class="placeholder-chips">
+                    <button
+                      v-for="c in bodyPlaceholderChips"
+                      :key="`nb-${c.token}`"
+                      type="button"
+                      class="ph-chip"
+                      :title="`Inserisci ${c.token} (${c.label})`"
+                      @click="insertPlaceholder('notify_body', c.token)"
+                    >
+                      <code>{{ c.token }}</code>
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -783,7 +811,7 @@ onUnmounted(() => {
                     <span class="muted small">Segnaposto disponibili (clicca per inserire nel testo):</span>
                     <div class="placeholder-chips">
                       <button
-                        v-for="c in autoresponderBodyChips"
+                        v-for="c in bodyPlaceholderChips"
                         :key="`ab-${c.token}`"
                         type="button"
                         class="ph-chip"

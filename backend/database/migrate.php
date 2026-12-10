@@ -120,6 +120,7 @@ if (!$schema->hasTable('forms')) {
         $t->json('notify_recipients')->nullable();
         $t->string('notify_subject', 190)->nullable();
         $t->string('notify_reply_to_field', 100)->nullable();
+        $t->text('notify_body')->nullable();
         $t->boolean('autoresponder_enabled')->default(false);
         $t->string('autoresponder_email_field', 100)->nullable();
         $t->string('autoresponder_subject', 190)->nullable();
@@ -186,6 +187,14 @@ if ($schema->hasTable('forms') && !$schema->hasColumn('forms', 'notify_enabled')
         $t->text('autoresponder_body')->nullable()->after('autoresponder_subject');
     });
     echo "Aggiunte colonne: forms.notify_*, autoresponder_*\n";
+}
+
+// --- forms.notify_body (per installazioni preesistenti) ---
+if ($schema->hasTable('forms') && !$schema->hasColumn('forms', 'notify_body')) {
+    $schema->table('forms', function (Blueprint $t) {
+        $t->text('notify_body')->nullable()->after('notify_reply_to_field');
+    });
+    echo "Aggiunta colonna: forms.notify_body\n";
 }
 
 // --- forms.spam_alert_* (per installazioni preesistenti) ---
