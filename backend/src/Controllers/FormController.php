@@ -240,6 +240,52 @@ final class FormController
         return Response::success($response, $this->serialize($form->fresh('fields'), $canViewSecrets), 'Form aggiornato.');
     }
 
+    /**
+     * PATCH /api/forms/{id}/status → cambia solo lo stato del form (draft/active/disabled)
+     * senza toccare campi, stile o segreti. Usato es. dalla modale di eliminazione per
+     * offrire la disabilitazione sicura al posto della cancellazione definitiva.
+     */
+    public function updateStatus(Request $request, Response7 $response, array $args): Response7
+    {
+        $form = Form::find((int) $args['id']);
+        if ($form === null) {
+            return Response::error($response, 'Form non trovato.', 404);
+        }
+
+        $body = (array) ($request->getParsedBody() ?? []);
+        $nextStatus = isset($body['status']) ? trim((string) $body['status']) : '';
+        if (!in_array($nextStatus, self::STATUSES, true)) {
+            return Response::validationError($response, [
+                'status' => ['Stato non valido. Valori ammessi: ' . implode(', ', self::STATUSES) . '.'],
+            ]);
+        }
+
+        $previousStatus = (string) $form->status;
+        if ($previousStatus !== $nextStatus) {
+            $form->status = $nextStatus;
+            $form->save();
+
+            Auditor::instance()->record(
+                'publish',
+                $form->status === 'active' ? 'form.published' : 'form.unpublished',
+                [
+                    'form_id' => $form->id,
+                    'subject_type' => 'form',
+                    'subject_id' => $form->id,
+                    'subject_label' => $form->auditLabel(),
+                    'outcome' => 'ok',
+                    'properties' => ['from' => $previousStatus, 'to' => $form->status],
+                ]
+            );
+        }
+
+        return Response::success($response, [
+            'id' => $form->id,
+            'status' => $form->status,
+            'warnings' => $form->operationalWarnings(),
+        ], 'Stato del form aggiornato.');
+    }
+
     /** DELETE /api/forms/{id}. */
     public function destroy(Request $request, Response7 $response, array $args): Response7
     {

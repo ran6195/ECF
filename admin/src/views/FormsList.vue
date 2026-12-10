@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../api/client'
 import { useAuth } from '../api/auth'
@@ -42,14 +42,72 @@ async function load() {
   }
 }
 
-async function remove(form) {
-  if (!confirm(`Eliminare il form "${form.name}" e tutte le sue submission?`)) return
+const deleteTarget = ref(null)
+const deleteStep = ref(1) // 1 = scelta + avviso pericolo, 2 = seconda conferma esplicita
+const deleteAck = ref(false)
+const deleteConfirmWord = ref('')
+const deleteBusy = ref(false)
+
+const canConfirmFinalDelete = computed(() =>
+  deleteAck.value && deleteConfirmWord.value.trim().toUpperCase() === 'ELIMINA'
+)
+
+function openDeleteModal(form) {
+  deleteTarget.value = form
+  deleteStep.value = 1
+  deleteAck.value = false
+  deleteConfirmWord.value = ''
+}
+
+function closeDeleteModal() {
+  if (deleteBusy.value) return
+  deleteTarget.value = null
+  deleteStep.value = 1
+  deleteAck.value = false
+  deleteConfirmWord.value = ''
+}
+
+function goToFinalDeleteStep() {
+  deleteStep.value = 2
+  deleteAck.value = false
+  deleteConfirmWord.value = ''
+}
+
+async function disableInsteadOfDelete() {
+  const form = deleteTarget.value
+  if (!form || deleteBusy.value) return
+  deleteBusy.value = true
+  try {
+    await api.patch(`/api/forms/${form.id}/status`, { status: 'disabled' })
+    toast.success(`Form "${form.name}" disabilitato: non è più visibile sul sito, ma dati e submission sono al sicuro.`)
+    deleteTarget.value = null
+    await load()
+  } catch (e) {
+    toast.error(e.message || 'Impossibile disabilitare il form.')
+  } finally {
+    deleteBusy.value = false
+  }
+}
+
+async function confirmPermanentDelete() {
+  const form = deleteTarget.value
+  if (!form || !canConfirmFinalDelete.value || deleteBusy.value) return
+  deleteBusy.value = true
   try {
     await api.del(`/api/forms/${form.id}`)
-    toast.success(`Form "${form.name}" eliminato.`)
+    toast.success(`Form "${form.name}" eliminato definitivamente.`)
+    deleteTarget.value = null
     await load()
   } catch (e) {
     toast.error(e.message || 'Impossibile eliminare il form.')
+  } finally {
+    deleteBusy.value = false
+  }
+}
+
+function onModalKeydown(e) {
+  if (e.key === 'Escape' && deleteTarget.value) {
+    closeDeleteModal()
   }
 }
 
@@ -67,7 +125,14 @@ function toggleSnippet(id) {
   expanded.value = expanded.value === id ? null : id
 }
 
-onMounted(load)
+onMounted(() => {
+  load()
+  window.addEventListener('keydown', onModalKeydown)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('keydown', onModalKeydown)
+})
 </script>
 
 <template>
@@ -158,12 +223,155 @@ onMounted(load)
             {{ can('edit_forms') ? 'Modifica' : 'Dettaglio' }}
           </router-link>
           <button v-if="can('create_forms')" class="btn small secondary" type="button" @click="duplicate(form)">Duplica</button>
-          <button v-if="can('delete_forms')" class="btn small danger" type="button" @click="remove(form)">Elimina</button>
+          <button v-if="can('delete_forms')" class="btn small danger" type="button" @click="openDeleteModal(form)">Elimina</button>
         </div>
       </div>
 
       <div v-if="expanded === form.id" class="snippet-wrap">
         <SnippetBox :uuid="form.uuid" />
+      </div>
+    </div>
+
+    <!-- Modale a doppio passaggio per eliminazione definitiva o disabilitazione sicura -->
+    <div
+      v-if="deleteTarget"
+      class="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="delete-form-modal-title"
+      @click.self="closeDeleteModal"
+    >
+      <div class="modal card delete-modal">
+        <div class="delete-modal-head">
+          <div class="delete-modal-title-wrap">
+            <span class="danger-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+                <line x1="12" y1="9" x2="12" y2="13" />
+                <line x1="12" y1="17" x2="12.01" y2="17" />
+              </svg>
+            </span>
+            <div>
+              <div class="delete-step-pill">Passaggio {{ deleteStep }} di 2</div>
+              <h3 id="delete-form-modal-title" style="margin:2px 0 0">
+                {{ deleteStep === 1 ? 'Eliminare questo form?' : 'Conferma eliminazione definitiva' }}
+              </h3>
+            </div>
+          </div>
+          <button class="btn small ghost" type="button" :disabled="deleteBusy" aria-label="Chiudi" @click="closeDeleteModal">✕</button>
+        </div>
+
+        <div class="delete-target-box">
+          <div class="delete-target-name">{{ deleteTarget.name }}</div>
+          <div class="delete-target-meta small muted">
+            <span class="badge" :class="deleteTarget.status">{{ statusLabel(deleteTarget.status) }}</span>
+            <span>ID <code>{{ deleteTarget.id }}</code></span>
+            <span aria-hidden="true">·</span>
+            <span :class="{ 'danger-count': deleteTarget.submissions_count > 0 }">
+              <strong>{{ deleteTarget.submissions_count }}</strong> submission raccolte
+            </span>
+          </div>
+        </div>
+
+        <!-- PASSAGGIO 1: avviso pericolo + scelta tra Disabilita (sicuro) o Elimina (pericoloso) -->
+        <template v-if="deleteStep === 1">
+          <div class="alert error small" style="margin-bottom:14px">
+            <strong>Pericolo: l'eliminazione è definitiva e irreversibile.</strong>
+            <ul class="danger-list">
+              <li>Il form <strong>non viene archiviato nel cestino</strong> e non potrà essere recuperato.</li>
+              <li>
+                Verranno cancellati per sempre i campi, tutte le
+                <strong>{{ deleteTarget.submissions_count }} submission</strong> (anche quelle archiviate nel cestino) e tutti i <strong>file allegati</strong>.
+              </li>
+              <li>Eventuali siti che includono ancora questo snippet smetteranno di mostrare il modulo.</li>
+            </ul>
+          </div>
+
+          <div
+            v-if="deleteTarget.status !== 'disabled' && can('publish_forms')"
+            class="safe-alt-box"
+          >
+            <div>
+              <strong>Alternativa sicura consigliata: disabilita il form</strong>
+              <p class="muted small" style="margin:4px 0 0">
+                Il modulo viene subito rimosso dai siti che lo incorporano, ma configurazione, submission storiche e allegati restano intatti e consultabili.
+              </p>
+            </div>
+            <button
+              type="button"
+              class="btn secondary small"
+              :disabled="deleteBusy"
+              @click="disableInsteadOfDelete"
+            >
+              {{ deleteBusy ? 'Disabilitazione…' : 'Disabilita invece di eliminare' }}
+            </button>
+          </div>
+
+          <div class="delete-modal-actions">
+            <button type="button" class="btn secondary" :disabled="deleteBusy" @click="closeDeleteModal">
+              Annulla
+            </button>
+            <button type="button" class="btn danger" :disabled="deleteBusy" @click="goToFinalDeleteStep">
+              Prosegui con eliminazione definitiva →
+            </button>
+          </div>
+        </template>
+
+        <!-- PASSAGGIO 2: doppia verifica esplicita (checkbox + parola ELIMINA) -->
+        <template v-else>
+          <div class="alert error small" style="margin-bottom:14px">
+            <strong>Ultima verifica prima della cancellazione permanente.</strong>
+            <p style="margin:6px 0 0">
+              Confermando qui sotto, il form <strong>{{ deleteTarget.name }}</strong>
+              <template v-if="deleteTarget.submissions_count > 0">
+                e tutte le sue <strong>{{ deleteTarget.submissions_count }} submission</strong>
+              </template>
+              verranno rimossi definitivamente dal database e dal disco. Non è previsto alcun ripristino.
+            </p>
+          </div>
+
+          <label class="delete-ack-check">
+            <input v-model="deleteAck" type="checkbox" :disabled="deleteBusy" />
+            <span>
+              Ho capito che <strong>form, campi, submission e file allegati</strong> verranno eliminati per sempre e non potranno essere recuperati.
+            </span>
+          </label>
+
+          <div class="delete-word-box">
+            <label class="field-label" for="delete-confirm-word">
+              Digita <code>ELIMINA</code> per confermare definitivamente
+            </label>
+            <input
+              id="delete-confirm-word"
+              v-model="deleteConfirmWord"
+              type="text"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="ELIMINA"
+              :disabled="deleteBusy"
+              @keyup.enter="confirmPermanentDelete"
+            />
+          </div>
+
+          <div class="delete-modal-actions">
+            <button type="button" class="btn secondary" :disabled="deleteBusy" @click="deleteStep = 1">
+              ← Torna indietro
+            </button>
+            <div class="flex" style="gap:8px">
+              <button type="button" class="btn secondary" :disabled="deleteBusy" @click="closeDeleteModal">
+                Annulla
+              </button>
+              <button
+                type="button"
+                class="btn danger-solid"
+                :disabled="!canConfirmFinalDelete || deleteBusy"
+                @click="confirmPermanentDelete"
+              >
+                {{ deleteBusy ? 'Eliminazione…' : 'Elimina definitivamente' }}
+              </button>
+            </div>
+          </div>
+        </template>
       </div>
     </div>
   </div>
@@ -246,6 +454,132 @@ onMounted(load)
   text-align: center;
   padding: 36px 20px;
 }
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(10, 16, 22, 0.58);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  z-index: 90;
+}
+.delete-modal {
+  width: 100%;
+  max-width: 560px;
+  max-height: 90vh;
+  overflow: auto;
+  margin: 0;
+  padding: 20px 22px;
+  box-shadow: var(--ed-shadow-pop);
+  border-top: 4px solid var(--ed-high);
+}
+.delete-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.delete-modal-title-wrap {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+}
+.danger-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--ed-high-bg);
+  color: var(--ed-high);
+  flex: none;
+}
+.delete-step-pill {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ed-high);
+}
+.delete-target-box {
+  padding: 11px 13px;
+  border: 1px solid var(--ed-line);
+  border-radius: var(--ed-r-sm);
+  background: var(--ed-bg);
+  margin-bottom: 14px;
+}
+.delete-target-name {
+  font-weight: 700;
+  color: var(--ed-ink);
+  word-break: break-word;
+}
+.delete-target-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.danger-count {
+  color: var(--ed-high);
+}
+.danger-list {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+.danger-list li + li {
+  margin-top: 4px;
+}
+.safe-alt-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--ed-brand);
+  border-radius: var(--ed-r-sm);
+  background: var(--ed-brand-soft);
+  margin-bottom: 16px;
+}
+.safe-alt-box .btn {
+  flex: none;
+}
+.delete-ack-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: var(--ed-ink);
+  margin-bottom: 14px;
+  cursor: pointer;
+}
+.delete-ack-check input {
+  width: auto;
+  margin-top: 3px;
+  flex: none;
+}
+.delete-word-box {
+  margin-bottom: 16px;
+}
+.delete-word-box .field-label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.delete-modal-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 12px;
+  border-top: 1px solid var(--ed-line-soft);
+}
 @media (max-width: 960px) {
   .form-row {
     flex-direction: column;
@@ -259,5 +593,9 @@ onMounted(load)
 @media (max-width: 640px) {
   .search-box { width: 100%; }
   .toolbar-count { margin-left: 0; }
+  .safe-alt-box {
+    flex-direction: column;
+    align-items: stretch;
+  }
 }
 </style>

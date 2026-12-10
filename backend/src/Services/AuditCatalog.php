@@ -118,6 +118,7 @@ final class AuditCatalog
         'POST /api/forms/preview' => 'Anteprima live form',
         'GET /api/forms/{id:[0-9]+}' => 'Apertura dettaglio form',
         'PUT /api/forms/{id:[0-9]+}' => 'Salvataggio modifiche form',
+        'PATCH /api/forms/{id:[0-9]+}/status' => 'Cambio stato form',
         'DELETE /api/forms/{id:[0-9]+}' => 'Eliminazione form',
         'POST /api/forms/{id:[0-9]+}/duplicate' => 'Duplicazione form',
         'GET /api/forms/{id:[0-9]+}/submissions' => 'Consultazione submission del form',

@@ -1157,4 +1157,40 @@ final class AuditLogTest extends TestCase
         $this->assertStringContainsString('Landing Promo 2026 (eliminato)', $csv);
         $this->assertStringNotContainsString('Form #999', $csv);
     }
+
+    // 21. PATCH /api/forms/{id}/status: cambia solo lo stato con RBAC publish_forms e logga form.unpublished
+    public function testPatchFormStatusDisablesFormAndRecordsPublishAuditEvent(): void
+    {
+        $admin = $this->createUser(User::ROLE_ADMIN, 'admin@edysma.test');
+        $editor = $this->createUser(User::ROLE_EDITOR, 'editor@edysma.test');
+        $form = Auditor::instance()->withoutAuditing(function (): Form {
+            $f = new Form([
+                'uuid' => 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+                'name' => 'Form Da Disabilitare',
+                'status' => 'active',
+            ]);
+            $f->save();
+
+            return $f;
+        });
+
+        $app = $this->makeSlimApp(function (\Slim\App $app) {
+            $app->patch('/api/forms/{id:[0-9]+}/status', [\Ecf\Controllers\FormController::class, 'updateStatus'])
+                ->add(new AuthMiddleware('publish_forms'));
+        });
+
+        // Editor senza publish_forms → 403
+        $resEditor = $app->handle($this->makeRequest('PATCH', "/api/forms/{$form->id}/status", ['status' => 'disabled'], $editor));
+        $this->assertSame(403, $resEditor->getStatusCode());
+
+        // Stato non valido → 422
+        $resInvalid = $app->handle($this->makeRequest('PATCH', "/api/forms/{$form->id}/status", ['status' => 'archived'], $admin));
+        $this->assertSame(422, $resInvalid->getStatusCode());
+
+        // Admin disabilita → 200, stato DB aggiornato e voce publish / form.unpublished registrata
+        $resOk = $app->handle($this->makeRequest('PATCH', "/api/forms/{$form->id}/status", ['status' => 'disabled'], $admin));
+        $this->assertSame(200, $resOk->getStatusCode());
+        $this->assertSame('disabled', Form::find($form->id)->status);
+        $this->assertSame(1, AuditLog::where('category', 'publish')->where('action', 'form.unpublished')->where('form_id', $form->id)->count());
+    }
 }
