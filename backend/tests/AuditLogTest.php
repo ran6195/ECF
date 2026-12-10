@@ -950,4 +950,162 @@ final class AuditLogTest extends TestCase
         $this->assertSame(['security@cliente.test'], $sent[0]['recipients']);
         $this->assertStringContainsString('30 minuti', $sent[0]['html']);
     }
+
+    // 17. GDPR: /api/embed/{uuid}/submit non salva mai PII in audit_logs (solo metadati tecnici)
+    public function testEmbedSubmitRedactsPiiAndLogsOnlySafeMetadata(): void
+    {
+        $app = $this->makeSlimApp(function (\Slim\App $app) {
+            $app->post('/api/embed/{uuid}/submit', function ($req, $res) {
+                $body = (array) ($req->getParsedBody() ?? []);
+                if (empty($body['email'])) {
+                    return Response::validationError($res, ['email' => ['Obbligatorio']]);
+                }
+
+                return Response::success($res, ['id' => 987, 'redirect_url' => null], 'Grazie!');
+            });
+        });
+
+        // Caso 1: invio valido (200) → nessuno dei valori PII finisce in audit_logs
+        $resOk = $app->handle($this->makeRequest('POST', '/api/embed/abc-uuid/submit', [
+            'nomecognome' => 'Mario Rossi',
+            'email' => 'mario.rossi@cliente.it',
+            'telefono' => '+39 333 1234567',
+            'partitaiva' => 'RSSMRA80A01F205X',
+            'messaggio' => 'Richiesta personale riservata',
+            'source_url' => 'https://cliente.it/contatti?email=mario@cliente.it&utm=1#form',
+        ]));
+        $this->assertSame(200, $resOk->getStatusCode());
+
+        // Caso 2: 422 → logga solo nomi dei campi in errore e metadati sicuri, mai i valori
+        $res422 = $app->handle($this->makeRequest('POST', '/api/embed/abc-uuid/submit', [
+            'nomecognome' => 'Giulia Bianchi',
+            'email' => '',
+            'source_url' => 'https://cliente.it/contatti?token=secret',
+        ]));
+        $this->assertSame(422, $res422->getStatusCode());
+
+        $logs = AuditLog::orderBy('id')->get();
+        $this->assertCount(2, $logs);
+
+        $okLog = $logs[0];
+        $this->assertSame('ok', $okLog->outcome);
+        $this->assertArrayNotHasKey('input', $okLog->properties ?? []);
+        $this->assertSame(5, $okLog->properties['fields_count'] ?? null);
+        $this->assertSame(987, $okLog->properties['submission_id'] ?? null);
+        $this->assertSame('https://cliente.it/contatti', $okLog->properties['source_url'] ?? null);
+        $rawOkJson = json_encode($okLog->properties);
+        $this->assertStringNotContainsString('Mario Rossi', (string) $rawOkJson);
+        $this->assertStringNotContainsString('mario.rossi@cliente.it', (string) $rawOkJson);
+        $this->assertStringNotContainsString('RSSMRA80A01F205X', (string) $rawOkJson);
+
+        $errLog = $logs[1];
+        $this->assertSame('invalid', $errLog->outcome);
+        $this->assertArrayNotHasKey('input', $errLog->properties ?? []);
+        $this->assertSame(['email'], $errLog->properties['errors'] ?? null);
+        $this->assertSame('https://cliente.it/contatti', $errLog->properties['source_url'] ?? null);
+        $this->assertStringNotContainsString('Giulia Bianchi', (string) json_encode($errLog->properties));
+    }
+
+    // 18. /api/mail/status è registrato solo in caso di errore; import CSV non logga l'array `rows`
+    public function testMailStatusIsFailureOnlyAndImportStripsRowsArray(): void
+    {
+        $super = $this->createUser();
+        $failMailStatus = false;
+        $app = $this->makeSlimApp(function (\Slim\App $app) use (&$failMailStatus) {
+            $app->get('/api/mail/status', function ($req, $res) use (&$failMailStatus) {
+                if ($failMailStatus) {
+                    return Response::error($res, 'Errore SMTP', 500);
+                }
+
+                return Response::success($res, ['configured' => true]);
+            })->add(new AuthMiddleware());
+            $app->post('/api/forms/{id:[0-9]+}/submissions/import', fn ($req, $res) => Response::success($res, ['imported' => 2], 'OK', 201))
+                ->add(new AuthMiddleware());
+        });
+
+        // GET /api/mail/status 200 → nessuna voce
+        $resOk = $app->handle($this->makeRequest('GET', '/api/mail/status', null, $super));
+        $this->assertSame(200, $resOk->getStatusCode());
+        $this->assertSame(0, AuditLog::count());
+
+        // GET /api/mail/status 500 (utente autenticato) → voce registrata
+        $failMailStatus = true;
+        $resErr = $app->handle($this->makeRequest('GET', '/api/mail/status', null, $super));
+        $this->assertSame(500, $resErr->getStatusCode());
+        $this->assertSame(1, AuditLog::where('action', 'GET /api/mail/status')->where('outcome', 'error')->count());
+
+        // POST /api/forms/14/submissions/import → sostituisce `rows` con `rows_count`
+        $resImport = $app->handle($this->makeRequest('POST', '/api/forms/14/submissions/import', [
+            'rows' => [
+                ['nome' => 'Segreto 1', 'email' => 'a@test.it'],
+                ['nome' => 'Segreto 2', 'email' => 'b@test.it'],
+            ],
+            'mapping' => ['nome' => 'field:nome'],
+            'skip_duplicates' => true,
+            'filename' => 'storico.csv',
+        ], $super));
+        $this->assertSame(201, $resImport->getStatusCode());
+
+        $importLog = AuditLog::where('action', 'POST /api/forms/{id:[0-9]+}/submissions/import')->first();
+        $this->assertNotNull($importLog);
+        $this->assertArrayNotHasKey('rows', $importLog->properties['input'] ?? []);
+        $this->assertSame(2, $importLog->properties['input']['rows_count'] ?? null);
+        $this->assertStringNotContainsString('Segreto 1', (string) json_encode($importLog->properties));
+    }
+
+    // 19. Diff modello JSON: riordino chiavi associative (es. MySQL JSON su `forms.style`) non genera falsi `form.updated`
+    public function testReorderedJsonKeysDoNotTriggerFalsePositiveStyleDiff(): void
+    {
+        $super = $this->createUser();
+        Auditor::instance()->setUser($super);
+
+        $form = Auditor::instance()->withoutAuditing(function (): Form {
+            $f = new Form([
+                'uuid' => 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+                'name' => 'Test Style Order',
+                'status' => 'draft',
+                'style' => [
+                    'customCss' => '.ecf-form{border:0;}',
+                    'theme' => [
+                        'align' => 'center',
+                        'border' => '#e5e7eb',
+                        'primary' => '#4f46e5',
+                    ],
+                ],
+            ]);
+            $f->save();
+
+            return $f;
+        });
+
+        // Ricarica e riassegna lo stesso style ma con le chiavi in ordine diverso (come fa FormBuilder vs MySQL JSON).
+        $reloaded = Form::findOrFail($form->id);
+        $reloaded->style = [
+            'theme' => [
+                'primary' => '#4f46e5',
+                'border' => '#e5e7eb',
+                'align' => 'center',
+            ],
+            'customCss' => '.ecf-form{border:0;}',
+        ];
+        $reloaded->save();
+        Auditor::instance()->flush();
+
+        // Nessuna voce `form.updated` perché il contenuto semantico di `style` è identico.
+        $this->assertSame(0, AuditLog::where('action', 'form.updated')->count());
+
+        // Se invece cambia davvero un valore interno, `form.updated` viene registrato.
+        $reloaded->style = [
+            'theme' => [
+                'primary' => '#000000',
+                'border' => '#e5e7eb',
+                'align' => 'center',
+            ],
+            'customCss' => '.ecf-form{border:0;}',
+        ];
+        $reloaded->save();
+        Auditor::instance()->flush();
+
+        $this->assertSame(1, AuditLog::where('action', 'form.updated')->count());
+    }
 }

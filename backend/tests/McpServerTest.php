@@ -325,7 +325,17 @@ final class McpServerTest extends TestCase
     {
         $token = $this->createApiKey(['forms:read']);
 
-        // initialize
+        // initialize con versione più recente 2025-11-25
+        $resInitLatest = $this->sendMcp('POST', [
+            'jsonrpc' => '2.0',
+            'id' => 0,
+            'method' => 'initialize',
+            'params' => ['protocolVersion' => '2025-11-25'],
+        ], $token);
+        self::assertSame(200, $resInitLatest->getStatusCode());
+        self::assertSame('2025-11-25', $this->decodeJson($resInitLatest)['result']['protocolVersion']);
+
+        // initialize con versione precedente supportata 2025-06-18
         $resInit = $this->sendMcp('POST', [
             'jsonrpc' => '2.0',
             'id' => 1,
@@ -360,6 +370,27 @@ final class McpServerTest extends TestCase
         self::assertSame(2, $ping['id']);
         self::assertSame([], $ping['result']);
 
+        // resources/templates/list → lista vuota standard MCP (non -32601)
+        $resTemplates = $this->sendMcp('POST', [
+            'jsonrpc' => '2.0',
+            'id' => 3,
+            'method' => 'resources/templates/list',
+        ], $token);
+        self::assertSame(200, $resTemplates->getStatusCode());
+        self::assertSame(['resourceTemplates' => []], $this->decodeJson($resTemplates)['result']);
+
+        // server/discover (probe non standard) → risponde -32601 ma non intasa il registro
+        $resProbe = $this->sendMcp('POST', [
+            'jsonrpc' => '2.0',
+            'id' => 'probe-1',
+            'method' => 'server/discover',
+        ], $token);
+        self::assertSame(200, $resProbe->getStatusCode());
+        self::assertSame(-32601, $this->decodeJson($resProbe)['error']['code']);
+
+        // Handshake/discovery/probe non devono generare voci POST /mcp nel registro
+        self::assertSame(0, AuditLog::where('action', 'POST /mcp')->count());
+
         // GET /mcp → 405 Method Not Allowed
         $resGet = $this->sendMcp('GET', null, $token);
         self::assertSame(405, $resGet->getStatusCode());
@@ -369,10 +400,42 @@ final class McpServerTest extends TestCase
         $resDel = $this->sendMcp('DELETE', null, $token);
         self::assertSame(204, $resDel->getStatusCode());
 
-        // Verifica che l'audit log tracci le chiamate MCP con canale = api
-        $mcpLogs = AuditLog::where('action', 'POST /mcp')->get();
-        self::assertGreaterThanOrEqual(2, $mcpLogs->count());
-        self::assertSame('api', $mcpLogs->first()->channel);
+        // Operazione reale (tools/call) → tracciata in audit_logs con canale = api e outcome = ok
+        $resTool = $this->sendMcp('POST', [
+            'jsonrpc' => '2.0',
+            'id' => 4,
+            'method' => 'tools/call',
+            'params' => ['name' => 'list_forms', 'arguments' => []],
+        ], $token);
+        self::assertSame(200, $resTool->getStatusCode());
+
+        // Errore JSON-RPC reale (metodo sconosciuto non-probe) → tracciato con outcome = invalid (NON ok!)
+        $resUnknown = $this->sendMcp('POST', [
+            'jsonrpc' => '2.0',
+            'id' => 5,
+            'method' => 'custom/unknown',
+        ], $token);
+        self::assertSame(200, $resUnknown->getStatusCode());
+        self::assertSame(-32601, $this->decodeJson($resUnknown)['error']['code']);
+
+        // Errore permesso su tools/call (isError=true su HTTP 200) → tracciato con outcome = denied (NON ok!)
+        $resDenied = $this->sendMcp('POST', [
+            'jsonrpc' => '2.0',
+            'id' => 6,
+            'method' => 'tools/call',
+            'params' => ['name' => 'delete_form', 'arguments' => ['identifier' => '1']],
+        ], $token);
+        self::assertSame(200, $resDenied->getStatusCode());
+        self::assertTrue($this->decodeJson($resDenied)['result']['isError'] ?? false);
+
+        $mcpLogs = AuditLog::where('action', 'POST /mcp')->orderBy('id')->get();
+        self::assertCount(3, $mcpLogs);
+        self::assertSame('api', $mcpLogs[0]->channel);
+        self::assertSame('ok', $mcpLogs[0]->outcome);
+        self::assertSame('invalid', $mcpLogs[1]->outcome);
+        self::assertSame(-32601, $mcpLogs[1]->properties['mcp_error']['code'] ?? null);
+        self::assertSame('denied', $mcpLogs[2]->outcome);
+        self::assertStringContainsString('scope', (string) ($mcpLogs[2]->properties['mcp_error']['message'] ?? ''));
     }
 
     public function testToolsListIsFilteredByApiKeyScopes(): void

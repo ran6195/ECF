@@ -24,8 +24,8 @@ final class McpServerService
 {
     public const SERVER_NAME = 'ecf-mcp';
     public const SERVER_VERSION = '1.0.0';
-    public const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
-    public const DEFAULT_PROTOCOL_VERSION = '2025-03-26';
+    public const SUPPORTED_PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
+    public const DEFAULT_PROTOCOL_VERSION = '2025-11-25';
 
     /**
      * Elabora un singolo messaggio JSON-RPC 2.0.
@@ -59,6 +59,7 @@ final class McpServerService
                 'tools/list' => $this->jsonRpcResult($id, ['tools' => $this->listTools($apiKey)]),
                 'tools/call' => $this->jsonRpcResult($id, $this->callTool($params, $apiKey, $appUrl)),
                 'resources/list' => $this->jsonRpcResult($id, ['resources' => $this->listResources($apiKey)]),
+                'resources/templates/list' => $this->jsonRpcResult($id, ['resourceTemplates' => []]),
                 'resources/read' => $this->handleReadResource($id, $params, $apiKey, $appUrl),
                 default => $this->jsonRpcError($id, -32601, "Metodo MCP non supportato: {$method}"),
             };

@@ -45,6 +45,14 @@ final class Auditor
     /** Se true, AuditMiddleware non emette la voce HTTP generica per questa richiesta. */
     private bool $skipHttpLog = false;
 
+    /** Override opzionale dell'esito HTTP (es. errori JSON-RPC su HTTP 200 di MCP). */
+    private ?string $httpOutcomeOverride = null;
+
+    /** Metadati extra aggiunti alla voce HTTP del middleware dal controller.
+     * @var array<string, mixed>
+     */
+    private array $httpExtraProperties = [];
+
     /**
      * Writer personalizzabile (usato nei test PHPUnit per ispezionare i batch
      * scritti o simulare errori DB). Se null scrive su Capsule::table('audit_logs').
@@ -166,6 +174,33 @@ final class Auditor
     public function isHttpLogSkipped(): bool
     {
         return $this->skipHttpLog;
+    }
+
+    /** Imposta un esito esplicito per la voce HTTP (es. errore JSON-RPC su POST /mcp). */
+    public function setHttpOutcome(?string $outcome): void
+    {
+        $this->httpOutcomeOverride = $outcome;
+    }
+
+    public function httpOutcome(): ?string
+    {
+        return $this->httpOutcomeOverride;
+    }
+
+    /**
+     * Aggiunge metadati strutturati alla voce HTTP generata da AuditMiddleware.
+     *
+     * @param array<string, mixed> $properties
+     */
+    public function addHttpProperties(array $properties): void
+    {
+        $this->httpExtraProperties = array_merge($this->httpExtraProperties, $properties);
+    }
+
+    /** @return array<string, mixed> */
+    public function httpProperties(): array
+    {
+        return $this->httpExtraProperties;
     }
 
     /**
@@ -453,9 +488,33 @@ final class Auditor
             return (string) $a === (string) $b;
         }
         if (is_array($a) && is_array($b)) {
-            return json_encode($a) === json_encode($b);
+            return json_encode($this->canonicalizeForComparison($a)) === json_encode($this->canonicalizeForComparison($b));
         }
 
         return false;
+    }
+
+    /**
+     * Ordina ricorsivamente le chiavi degli array associativi (preservando l'ordine
+     * delle liste) così il riordino canonico delle colonne JSON di MySQL non genera
+     * falsi diff (es. `forms.style` identico ma con chiavi in ordine diverso).
+     */
+    private function canonicalizeForComparison(mixed $value): mixed
+    {
+        if (!is_array($value)) {
+            return $value;
+        }
+
+        if (array_is_list($value)) {
+            return array_map($this->canonicalizeForComparison(...), $value);
+        }
+
+        $out = [];
+        foreach ($value as $k => $v) {
+            $out[$k] = $this->canonicalizeForComparison($v);
+        }
+        ksort($out, SORT_STRING);
+
+        return $out;
     }
 }

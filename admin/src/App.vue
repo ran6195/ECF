@@ -6,6 +6,8 @@ import { useAuth } from './api/auth'
 import { useTheme } from './composables/useTheme'
 import { useSidebar } from './composables/useSidebar'
 import { useSubmissionsLive } from './composables/useSubmissionsLive'
+import { resetMailStatus } from './composables/useMailStatus'
+import { clearThumbCache } from './composables/useFileThumbCache'
 import { useToast } from './composables/useToast'
 import ToastContainer from './components/ToastContainer.vue'
 import logoPos from './assets/edysma-logo.svg'
@@ -58,6 +60,8 @@ const themeLabel = computed(() => {
 
 function doLogout() {
   live.stop()
+  resetMailStatus()
+  clearThumbCache()
   toast.clearAll()
   toast.suppressAuthErrors(1500)
   // Registra l'evento di uscita sul backend prima di rimuovere il token locale.

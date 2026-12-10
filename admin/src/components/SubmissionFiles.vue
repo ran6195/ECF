@@ -1,6 +1,7 @@
 <script setup>
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { api } from '../api/client'
+import { getCachedThumb, setCachedThumb } from '../composables/useFileThumbCache'
 import { useToast } from '../composables/useToast'
 
 /**
@@ -19,10 +20,14 @@ const props = defineProps({
 const toast = useToast()
 const thumbs = ref({})
 const busy = ref(false)
-let objectUrls = []
+let loadSeq = 0
 
 function basePath() {
   return `/api/forms/${props.formId}/submissions/${props.submissionId}/files`
+}
+
+function cacheKey(fileId) {
+  return `${props.formId}:${props.submissionId}:${fileId}`
 }
 
 async function fetchBlob(path) {
@@ -30,19 +35,28 @@ async function fetchBlob(path) {
   return res.blob()
 }
 
-function revokeAll() {
-  objectUrls.forEach((u) => URL.revokeObjectURL(u))
-  objectUrls = []
-  thumbs.value = {}
-}
-
 async function loadThumbs() {
-  revokeAll()
+  const seq = ++loadSeq
+  const next = {}
+  const missing = []
+
   for (const f of props.files) {
     if (!f.is_image) continue
+    const cached = getCachedThumb(cacheKey(f.id))
+    if (cached) {
+      next[f.id] = cached
+    } else {
+      missing.push(f)
+    }
+  }
+  thumbs.value = next
+
+  for (const f of missing) {
+    if (seq !== loadSeq) return
     try {
       const url = URL.createObjectURL(await fetchBlob(`${basePath()}/${f.id}?inline=1`))
-      objectUrls.push(url)
+      setCachedThumb(cacheKey(f.id), url)
+      if (seq !== loadSeq) return
       thumbs.value = { ...thumbs.value, [f.id]: url }
     } catch {
       // Miniatura non disponibile: resta il nome con il pulsante di download.
@@ -119,7 +133,7 @@ function onKey(e) {
 }
 
 watch(() => [props.submissionId, props.files], () => { close(); loadThumbs() }, { immediate: true })
-onBeforeUnmount(() => { close(); revokeAll() })
+onBeforeUnmount(() => { loadSeq++; close() })
 </script>
 
 <template>

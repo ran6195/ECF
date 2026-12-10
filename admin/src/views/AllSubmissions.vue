@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive, computed, watch, onMounted } from 'vue'
+import { ref, reactive, computed, watch, onMounted, onUnmounted } from 'vue'
 import { api } from '../api/client'
 import { useAuth } from '../api/auth'
 import { useToast } from '../composables/useToast'
@@ -170,13 +170,17 @@ async function bulkRestore() {
   }
 }
 
+let resettingFilters = false
 function resetFilters() {
+  clearTimeout(searchTimer)
+  resettingFilters = true
   filters.q = ''
   filters.form_id = ''
   filters.origin = ''
   filters.integration_status = ''
   filters.date_from = ''
   filters.date_to = ''
+  Promise.resolve().then(() => { resettingFilters = false })
   load(1)
 }
 
@@ -226,14 +230,23 @@ function shortOrigin(url) {
 // Debounce sulla ricerca testuale, ricaricamento immediato sui selettori/date.
 let searchTimer = null
 watch(() => filters.q, () => {
+  if (resettingFilters) return
   clearTimeout(searchTimer)
-  searchTimer = setTimeout(() => load(1), 320)
+  searchTimer = setTimeout(() => load(1), 550)
 })
 
 watch(
   () => [filters.form_id, filters.origin, filters.integration_status, filters.date_from, filters.date_to, filters.per_page],
-  () => load(1)
+  () => {
+    if (resettingFilters) return
+    load(1)
+  }
 )
+
+function triggerSearchNow() {
+  clearTimeout(searchTimer)
+  load(1)
+}
 
 const pageNumbers = computed(() => {
   const cur = pagination.value.page
@@ -255,6 +268,10 @@ watch(() => live.liveTick.value, () => {
 onMounted(() => {
   live.clearUnread()
   load(1)
+})
+
+onUnmounted(() => {
+  clearTimeout(searchTimer)
 })
 </script>
 
@@ -311,7 +328,7 @@ onMounted(() => {
             v-model="filters.q"
             type="search"
             placeholder="Email, nome, testo payload, URL o IP..."
-            @keyup.enter="load(1)"
+            @keyup.enter="triggerSearchNow"
           />
         </div>
 

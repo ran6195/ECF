@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import draggable from 'vuedraggable'
 import { api, ApiError } from '../api/client'
 import { useAuth } from '../api/auth'
+import { useMailStatus } from '../composables/useMailStatus'
 import { useToast } from '../composables/useToast'
 import BrevoConfigModal from '../components/BrevoConfigModal.vue'
 import FieldEditor from '../components/FieldEditor.vue'
@@ -176,22 +177,10 @@ const statusLabel = computed(() => ({
 const notifyRecipientsText = ref('')
 const spamAlertRecipientsText = ref('')
 
-// Stato SMTP globale + invio email di test.
-const mailStatus = reactive({ loaded: false, configured: true, from_address: null })
+// Stato SMTP globale (cachato in sessione) + invio email di test.
+const { mailStatus, ensureMailStatus } = useMailStatus()
 const mailTestRecipient = ref('')
 const mailTesting = ref(false)
-
-async function loadMailStatus() {
-  try {
-    const res = await api.get('/api/mail/status')
-    mailStatus.configured = !!res.data.configured
-    mailStatus.from_address = res.data.from_address || null
-  } catch {
-    // Non bloccante
-  } finally {
-    mailStatus.loaded = true
-  }
-}
 
 async function sendTestEmail() {
   if (!form.id) return
@@ -464,7 +453,10 @@ function onKeydown(e) {
 
 onMounted(() => {
   load()
-  loadMailStatus()
+  // Solo chi può modificare il form ha accesso alle impostazioni email/SMTP.
+  if (canEdit.value) {
+    ensureMailStatus()
+  }
   window.addEventListener('keydown', onKeydown)
 })
 

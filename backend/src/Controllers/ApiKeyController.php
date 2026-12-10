@@ -151,7 +151,9 @@ final class ApiKeyController
             'scopes' => $scopes,
             'expires_at' => $expiresAt,
         ]);
-        $key->save();
+        // Evita la doppia voce `api_key.created` (change da Auditable + access esplicito):
+        // la creazione di una chiave è registrata una sola volta come evento `access`.
+        Auditor::instance()->withoutAuditing(static fn () => $key->save());
         $key->load('owner');
 
         Auditor::instance()->record('access', 'api_key.created', [
@@ -162,6 +164,8 @@ final class ApiKeyController
             'properties' => [
                 'scopes' => $scopes,
                 'owner_user_id' => $ownerId,
+                'key_prefix' => $key->key_prefix,
+                'expires_at' => $expiresAt,
             ],
         ]);
 
@@ -280,7 +284,7 @@ final class ApiKeyController
         if ($purge && $key->revoked_at !== null) {
             $id = $key->id;
             $label = $key->auditLabel();
-            $key->delete();
+            Auditor::instance()->withoutAuditing(static fn () => $key->delete());
             Auditor::instance()->record('access', 'api_key.deleted', [
                 'subject_type' => 'api_key',
                 'subject_id' => $id,
@@ -292,7 +296,7 @@ final class ApiKeyController
 
         if ($key->revoked_at === null) {
             $key->revoked_at = date('Y-m-d H:i:s');
-            $key->save();
+            Auditor::instance()->withoutAuditing(static fn () => $key->save());
             Auditor::instance()->record('access', 'api_key.revoked', [
                 'subject_type' => 'api_key',
                 'subject_id' => $key->id,

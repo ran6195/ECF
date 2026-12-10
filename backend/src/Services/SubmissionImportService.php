@@ -84,15 +84,22 @@ final class SubmissionImportService
         $nowStr = (new \DateTimeImmutable('now', new \DateTimeZone('Europe/Rome')))->format('Y-m-d H:i:s');
 
         // Carica le impronte esistenti se la deduplicazione è attiva.
-        /** @var array<string, true> $seenFingerprints */
-        $seenFingerprints = [];
+        // Manteniamo sia l'impronta con data (usata quando la riga CSV ha una data valida)
+        // sia quella sul solo payload (usata se `meta:created_at` non è mappato o se una
+        // specifica riga ha data vuota/non valida, evitando di includere `$nowStr` nell'hash).
+        /** @var array<string, true> $seenWithDate */
+        $seenWithDate = [];
+        /** @var array<string, true> $seenPayloadOnly */
+        $seenPayloadOnly = [];
         if ($skipDuplicates) {
             $existing = Submission::where('form_id', $form->id)->get(['payload', 'created_at']);
             foreach ($existing as $sub) {
                 $payloadArr = is_array($sub->payload) ? $sub->payload : [];
-                $createdStr = $sub->created_at ? $sub->created_at->format('Y-m-d H:i:s') : '';
-                $fp = $this->fingerprint($payloadArr, $hasCreatedAtMapping ? $createdStr : null);
-                $seenFingerprints[$fp] = true;
+                $seenPayloadOnly[$this->fingerprint($payloadArr, null)] = true;
+                if ($hasCreatedAtMapping && $sub->created_at !== null) {
+                    $createdStr = $sub->created_at->format('Y-m-d H:i:s');
+                    $seenWithDate[$this->fingerprint($payloadArr, $createdStr)] = true;
+                }
             }
         }
 
@@ -171,12 +178,19 @@ final class SubmissionImportService
             $effectiveCreatedAt = $createdAt ?? $nowStr;
 
             if ($skipDuplicates) {
-                $fp = $this->fingerprint($payload, $hasCreatedAtMapping ? $effectiveCreatedAt : null);
-                if (isset($seenFingerprints[$fp])) {
+                $useDateFingerprint = $hasCreatedAtMapping && $createdAt !== null;
+                $fpDate = $useDateFingerprint ? $this->fingerprint($payload, $createdAt) : null;
+                $fpPayload = $this->fingerprint($payload, null);
+
+                if (($useDateFingerprint && isset($seenWithDate[$fpDate])) || (!$useDateFingerprint && isset($seenPayloadOnly[$fpPayload]))) {
                     $skippedDuplicates++;
                     continue;
                 }
-                $seenFingerprints[$fp] = true;
+
+                if ($fpDate !== null) {
+                    $seenWithDate[$fpDate] = true;
+                }
+                $seenPayloadOnly[$fpPayload] = true;
             }
 
             $toInsert[] = [
@@ -260,10 +274,15 @@ final class SubmissionImportService
             'Y-m-d',
             'd/m/Y H:i:s',
             'd/m/Y H:i',
+            'd/m/Y, H:i:s',
+            'd/m/Y, H:i',
             'd/m/Y',
             'd-m-Y H:i:s',
             'd-m-Y H:i',
             'd-m-Y',
+            'd.m.Y H:i:s',
+            'd.m.Y H:i',
+            'd.m.Y',
             'Y/m/d H:i:s',
             'Y/m/d',
         ];
@@ -352,7 +371,12 @@ final class SubmissionImportService
                 continue;
             }
             if (is_array($v)) {
-                $norm = array_values(array_map(fn ($x) => mb_strtolower(trim((string) $x)), $v));
+                $norm = array_values(array_map(
+                    static fn ($x) => is_scalar($x)
+                        ? mb_strtolower(trim((string) $x))
+                        : mb_strtolower((string) json_encode($x, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)),
+                    $v
+                ));
                 sort($norm);
                 $clean[(string) $k] = $norm;
             } else {

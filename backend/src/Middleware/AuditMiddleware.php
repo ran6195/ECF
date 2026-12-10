@@ -38,6 +38,23 @@ final class AuditMiddleware implements MiddlewareInterface
     private const FAILURE_ONLY_PATTERNS = [
         '/api/submissions/latest',
         '/api/forms/preview',
+        '/api/mail/status',
+    ];
+
+    /**
+     * Rotte il cui body contiene dati personali (PII) inviati da utenti finali:
+     * per conformità GDPR il payload non viene mai salvato in `audit_logs.properties.input`
+     * (la tabella di audit è immutabile con retention di 24 mesi).
+     */
+    private const REDACTED_INPUT_PATTERNS = [
+        '/api/embed/{uuid}/submit',
+    ];
+
+    /** Chiavi tecniche non conteggiate come campi utente su /api/embed/{uuid}/submit. */
+    private const EMBED_META_KEYS = [
+        'source_url',
+        '_ecf_hp',
+        'g-recaptcha-response',
     ];
 
     private static bool $shutdownRegistered = false;
@@ -128,7 +145,7 @@ final class AuditMiddleware implements MiddlewareInterface
             $durationMs = (int) round((microtime(true) - $startedAt) * 1000);
             $category = $method === 'GET' ? 'view' : 'action';
             $action = $method . ' ' . $routePattern;
-            $outcome = AuditCleaner::outcomeFromStatus($status);
+            $outcome = $auditor->httpOutcome() ?? AuditCleaner::outcomeFromStatus($status);
 
             $properties = [];
             if ($routeParams !== []) {
@@ -141,11 +158,25 @@ final class AuditMiddleware implements MiddlewareInterface
                 }
             }
 
-            // Input ripulito solo per le azioni (non GET).
+            // Input ripulito solo per le azioni (non GET), evitando di salvare PII
+            // dei lead inviati dai form pubblici o righe CSV di importazioni storiche.
             if ($method !== 'GET') {
                 $parsed = $request->getParsedBody();
-                if (is_array($parsed) && $parsed !== []) {
-                    $cleanedInput = AuditCleaner::cleanInput($parsed);
+                if ($this->isRedactedInputRoute($routePattern, $path)) {
+                    $embedMeta = $this->extractSafeEmbedMetadata(
+                        is_array($parsed) ? $parsed : [],
+                        $request->getUploadedFiles(),
+                        $response,
+                        $status
+                    );
+                    $properties = array_merge($properties, $embedMeta);
+                } elseif (is_array($parsed) && $parsed !== []) {
+                    $inputForAudit = $parsed;
+                    if ($routePattern === '/api/forms/{id:[0-9]+}/submissions/import' && is_array($inputForAudit['rows'] ?? null)) {
+                        $inputForAudit['rows_count'] = count($inputForAudit['rows']);
+                        unset($inputForAudit['rows']);
+                    }
+                    $cleanedInput = AuditCleaner::cleanInput($inputForAudit);
                     if ($cleanedInput !== []) {
                         $properties['input'] = $cleanedInput;
                     }
@@ -158,6 +189,11 @@ final class AuditMiddleware implements MiddlewareInterface
                 if ($errorFields !== []) {
                     $properties['errors'] = $errorFields;
                 }
+            }
+
+            $extraProps = $auditor->httpProperties();
+            if ($extraProps !== []) {
+                $properties = array_merge($properties, $extraProps);
             }
 
             $recordData = [
@@ -198,6 +234,104 @@ final class AuditMiddleware implements MiddlewareInterface
         }
 
         return null;
+    }
+
+    private function isRedactedInputRoute(string $routePattern, string $path): bool
+    {
+        if (in_array($routePattern, self::REDACTED_INPUT_PATTERNS, true)) {
+            return true;
+        }
+
+        return preg_match('#^/api/embed/[^/]+/submit$#', $path) === 1;
+    }
+
+    /**
+     * Estrae solo metadati tecnici privi di PII per gli invii pubblici dei form.
+     *
+     * @param array<string|int, mixed> $parsed
+     * @param array<mixed> $uploadedFiles
+     * @return array<string, mixed>
+     */
+    private function extractSafeEmbedMetadata(
+        array $parsed,
+        array $uploadedFiles,
+        ResponseInterface $response,
+        int $status
+    ): array {
+        $meta = [];
+
+        $fieldsCount = 0;
+        foreach (array_keys($parsed) as $key) {
+            if (!in_array((string) $key, self::EMBED_META_KEYS, true)) {
+                $fieldsCount++;
+            }
+        }
+        $meta['fields_count'] = $fieldsCount;
+
+        $filesCount = $this->countUploadedFiles($uploadedFiles);
+        if ($filesCount > 0) {
+            $meta['files_count'] = $filesCount;
+        }
+
+        $sourceUrl = $parsed['source_url'] ?? null;
+        if (is_string($sourceUrl) && trim($sourceUrl) !== '') {
+            $sanitizedSource = $this->stripUrlQueryAndFragment(trim($sourceUrl));
+            if ($sanitizedSource !== '') {
+                $meta['source_url'] = $sanitizedSource;
+            }
+        }
+
+        if ($status >= 200 && $status < 300) {
+            try {
+                $decoded = json_decode((string) $response->getBody(), true);
+                if (is_array($decoded) && isset($decoded['data']['id']) && is_numeric($decoded['data']['id'])) {
+                    $meta['submission_id'] = (int) $decoded['data']['id'];
+                }
+            } catch (\Throwable) {
+                // Ignora risposte non JSON.
+            }
+        }
+
+        return $meta;
+    }
+
+    /** @param array<mixed> $files */
+    private function countUploadedFiles(array $files): int
+    {
+        $count = 0;
+        foreach ($files as $item) {
+            if (is_array($item)) {
+                $count += $this->countUploadedFiles($item);
+            } elseif ($item instanceof \Psr\Http\Message\UploadedFileInterface) {
+                if ($item->getError() !== UPLOAD_ERR_NO_FILE) {
+                    $count++;
+                }
+            }
+        }
+
+        return $count;
+    }
+
+    /** Rimuove query string e fragment da un URL per evitare PII/token nei log di audit. */
+    private function stripUrlQueryAndFragment(string $url): string
+    {
+        $parts = parse_url($url);
+        if (!is_array($parts)) {
+            return '';
+        }
+
+        $out = '';
+        if (!empty($parts['scheme']) && !empty($parts['host'])) {
+            $out .= $parts['scheme'] . '://' . $parts['host'];
+            if (!empty($parts['port'])) {
+                $out .= ':' . $parts['port'];
+            }
+        }
+        if (!empty($parts['path'])) {
+            $out .= $parts['path'];
+        }
+
+        return mb_substr($out, 0, 500);
     }
 
     /** @return string[] */

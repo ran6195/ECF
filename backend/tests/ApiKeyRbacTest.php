@@ -368,4 +368,46 @@ final class ApiKeyRbacTest extends TestCase
         $fresh = User::find($admin->id);
         self::assertFalse((bool) $fresh->can_view_audit_logs);
     }
+
+    public function testApiKeyLifecycleLogsSingleAccessEventWithoutAuditableDuplicates(): void
+    {
+        $super = $this->createUser(User::ROLE_SUPER_ADMIN, 'super@edysma.test');
+
+        // 1. Creazione: una sola voce `api_key.created` (category: access), nessun duplicato `change`
+        $resCreate = $this->requestAs($super, 'POST', '/api/api-keys', [
+            'name' => 'Chiave Test Unica',
+            'scopes' => ['forms:read'],
+        ]);
+        self::assertSame(201, $resCreate->getStatusCode());
+        $keyId = (int) $this->json($resCreate)['data']['id'];
+        Auditor::instance()->flush();
+
+        $createdLogs = Capsule::table('audit_logs')->where('action', 'api_key.created')->get();
+        self::assertCount(1, $createdLogs);
+        self::assertSame('access', $createdLogs[0]->category);
+
+        // 2. PATCH permessi: una voce `change` / `api_key.updated`
+        $resPatch = $this->requestAs($super, 'PATCH', '/api/api-keys/' . $keyId, [
+            'scopes' => ['forms:read', 'forms:write'],
+        ]);
+        self::assertSame(200, $resPatch->getStatusCode());
+        Auditor::instance()->flush();
+        self::assertSame(1, Capsule::table('audit_logs')->where('action', 'api_key.updated')->count());
+
+        // 3. Revoca: una sola voce `access` / `api_key.revoked`, nessun `api_key.updated` aggiuntivo
+        $resRevoke = $this->requestAs($super, 'DELETE', '/api/api-keys/' . $keyId);
+        self::assertSame(200, $resRevoke->getStatusCode());
+        Auditor::instance()->flush();
+        self::assertSame(1, Capsule::table('audit_logs')->where('action', 'api_key.revoked')->count());
+        self::assertSame(1, Capsule::table('audit_logs')->where('action', 'api_key.updated')->count());
+
+        // 4. Eliminazione definitiva (?purge=1): una sola voce `access` / `api_key.deleted`
+        $resPurge = $this->requestAs($super, 'DELETE', '/api/api-keys/' . $keyId . '?purge=1');
+        self::assertSame(200, $resPurge->getStatusCode());
+        Auditor::instance()->flush();
+
+        $deletedLogs = Capsule::table('audit_logs')->where('action', 'api_key.deleted')->get();
+        self::assertCount(1, $deletedLogs);
+        self::assertSame('access', $deletedLogs[0]->category);
+    }
 }

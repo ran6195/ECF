@@ -494,4 +494,37 @@ final class SubmissionImportTest extends TestCase
         $this->assertSame('CONTATTI', $rowForm['page_title']);
         $this->assertSame('Web, SEO', $rowForm['interessi']);
     }
+
+    public function testSkipDuplicatesDeduplicatesRowsWithMissingOrInvalidDateWhenCreatedAtMapped(): void
+    {
+        $form = $this->createFormWithFields();
+        $service = new SubmissionImportService();
+
+        $mapping = [
+            'created' => 'meta:created_at',
+            'nome' => 'field:nome',
+            'email' => 'field:email',
+        ];
+
+        $rows = [
+            ['created' => '0000-00-00 00:00:00', 'nome' => 'Senza Data', 'email' => 'nodate@esempio.it'],
+            ['created' => '', 'nome' => 'Data Vuota', 'email' => 'emptydate@esempio.it'],
+            ['created' => '15/03/2024, 10:30:00', 'nome' => 'Con Data IT', 'email' => 'dateit@esempio.it'],
+        ];
+
+        $first = $service->import($form, $rows, $mapping, true, 'test.csv', 'csv');
+        $this->assertSame(3, $first['imported']);
+        $this->assertSame(0, $first['skipped_duplicates']);
+
+        // Sposta indietro `created_at` delle righe esistenti per simulare un secondo import
+        // eseguito minuti/ore dopo: anche le righe senza data valida vanno riconosciute come duplicate.
+        Submission::where('form_id', $form->id)
+            ->where('created_at', '!=', '2024-03-15 10:30:00')
+            ->update(['created_at' => '2026-12-06 10:00:00']);
+
+        $second = $service->import($form, $rows, $mapping, true, 'test.csv', 'csv');
+        $this->assertSame(0, $second['imported']);
+        $this->assertSame(3, $second['skipped_duplicates']);
+        $this->assertSame(3, Submission::where('form_id', $form->id)->count());
+    }
 }

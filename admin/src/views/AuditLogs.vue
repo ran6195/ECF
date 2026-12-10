@@ -170,7 +170,10 @@ function onVisibilityChange() {
   }
 }
 
+let resettingFilters = false
 function resetFilters() {
+  clearTimeout(textTimer)
+  resettingFilters = true
   filters.user = ''
   filters.form_id = ''
   filters.category = ''
@@ -180,6 +183,7 @@ function resetFilters() {
   filters.date_to = ''
   filters.ip = ''
   filters.request_id = ''
+  Promise.resolve().then(() => { resettingFilters = false })
   load(1)
 }
 
@@ -339,14 +343,18 @@ let textTimer = null
 watch(
   () => [filters.user, filters.ip, filters.request_id],
   () => {
+    if (resettingFilters) return
     clearTimeout(textTimer)
-    textTimer = setTimeout(() => load(1), 320)
+    textTimer = setTimeout(() => load(1), 550)
   }
 )
 
 watch(
   () => [filters.form_id, filters.category, filters.outcome, filters.channel, filters.date_from, filters.date_to, filters.per_page],
-  () => load(1)
+  () => {
+    if (resettingFilters) return
+    load(1)
+  }
 )
 
 const pageNumbers = computed(() => {
@@ -365,6 +373,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  clearTimeout(textTimer)
   stopLiveTimer()
   document.removeEventListener('visibilitychange', onVisibilityChange)
 })
