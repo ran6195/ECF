@@ -115,22 +115,39 @@ onMounted(load)
     </div>
 
     <div v-for="form in filteredForms" :key="form.id" class="card form-item">
-      <div class="flex between wrap">
-        <div>
-          <div class="flex wrap" style="gap:8px">
-            <strong style="font-size:15.5px;color:var(--ed-ink)">{{ form.name }}</strong>
+      <div class="form-row">
+        <div class="form-info">
+          <div class="form-title-row">
+            <router-link
+              class="form-title"
+              :to="{ name: 'form-edit', params: { id: form.id } }"
+              :title="form.name"
+            >
+              {{ form.name }}
+            </router-link>
+          </div>
+          <div class="form-meta muted small">
             <span class="badge" :class="form.status">{{ statusLabel(form.status) }}</span>
+            <router-link
+              v-if="form.status === 'active' && Array.isArray(form.warnings) && form.warnings.length && can('edit_forms')"
+              class="badge draft badge-link"
+              :to="{ name: 'form-edit', params: { id: form.id }, query: { tab: 'integrations' } }"
+              :title="form.warnings.join(' ') + ' Clicca per configurare.'"
+            >Senza notifiche</router-link>
             <span
-              v-if="form.status === 'active' && Array.isArray(form.warnings) && form.warnings.length"
+              v-else-if="form.status === 'active' && Array.isArray(form.warnings) && form.warnings.length"
               class="badge draft"
               :title="form.warnings.join(' ')"
             >Senza notifiche</span>
-          </div>
-          <div class="muted small" style="margin-top:5px">
-            ID: <code>{{ form.id }}</code> · UUID: <code>{{ form.uuid }}</code> · <strong>{{ form.submissions_count }}</strong> submission
+            <span class="meta-sep" aria-hidden="true">·</span>
+            <span>ID <code>{{ form.id }}</code></span>
+            <span class="meta-sep" aria-hidden="true">·</span>
+            <span class="meta-uuid" :title="form.uuid">UUID <code>{{ form.uuid }}</code></span>
+            <span class="meta-sep" aria-hidden="true">·</span>
+            <span><strong>{{ form.submissions_count }}</strong> submission</span>
           </div>
         </div>
-        <div class="flex wrap" style="gap:6px">
+        <div class="form-actions">
           <button class="btn small secondary" type="button" @click="toggleSnippet(form.id)">
             {{ expanded === form.id ? 'Chiudi snippet' : 'Snippet' }}
           </button>
@@ -170,6 +187,56 @@ onMounted(load)
   padding: 15px 18px;
   margin-bottom: 12px;
 }
+.form-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+}
+.form-info {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.form-title-row {
+  min-width: 0;
+}
+.form-title {
+  display: inline-block;
+  max-width: 100%;
+  font-size: 15.5px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--ed-ink);
+  text-decoration: none;
+  word-break: break-word;
+}
+.form-title:hover {
+  color: var(--ed-brand);
+}
+.form-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.meta-sep {
+  color: var(--ed-faint);
+}
+.badge-link {
+  text-decoration: none;
+  transition: opacity 0.15s ease;
+}
+.badge-link:hover {
+  opacity: 0.85;
+  text-decoration: underline;
+}
+.form-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
 .snippet-wrap {
   margin-top: 14px;
   padding-top: 14px;
@@ -178,6 +245,16 @@ onMounted(load)
 .empty-state {
   text-align: center;
   padding: 36px 20px;
+}
+@media (max-width: 960px) {
+  .form-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+  .form-actions {
+    flex-wrap: wrap;
+  }
 }
 @media (max-width: 640px) {
   .search-box { width: 100%; }

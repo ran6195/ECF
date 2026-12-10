@@ -57,7 +57,11 @@ const form = reactive({
 })
 
 // Navigazione a tab dell'editor (elimina lo scroll verticale continuo).
-const activeTab = ref(isEdit.value ? 'fields' : 'settings')
+const ALLOWED_TABS = ['fields', 'settings', 'style', 'integrations', 'antispam']
+const initialTab = typeof route.query.tab === 'string' && ALLOWED_TABS.includes(route.query.tab)
+  ? route.query.tab
+  : (isEdit.value ? 'fields' : 'settings')
+const activeTab = ref(initialTab)
 
 // Campi file: abilitano conservazione dei file e avviso reCAPTCHA.
 const hasFileFields = computed(() => form.fields.some((f) => f.type === 'file'))
