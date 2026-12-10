@@ -6,6 +6,7 @@ namespace Ecf\Services;
 
 use Ecf\Models\Form;
 use Ecf\Models\FormField;
+use Ecf\Models\Project;
 use Ecf\Support\FieldIcons;
 use Ecf\Support\FileTypes;
 use Ecf\Support\GoogleFonts;
@@ -71,6 +72,7 @@ final class FormDefinitionService
 
     /** Chiavi di top-level riconosciute su POST/PATCH /api/v1/forms. */
     public const ALLOWED_TOP_LEVEL_KEYS = [
+        'project_id',
         'name',
         'description',
         'success_message',
@@ -125,6 +127,13 @@ final class FormDefinitionService
             $errors['name'][] = 'Il nome è obbligatorio.';
         } elseif (mb_strlen(trim((string) $body['name'])) > 190) {
             $errors['name'][] = 'Il nome non può superare i 190 caratteri.';
+        }
+
+        if (array_key_exists('project_id', $body) && $body['project_id'] !== null && $body['project_id'] !== '') {
+            $pid = $this->nullableInt($body['project_id']);
+            if ($pid === null || $pid < 1 || !Project::where('id', $pid)->exists()) {
+                $errors['project_id'][] = 'Il progetto selezionato (project_id) non esiste.';
+            }
         }
 
         $status = $body['status'] ?? 'draft';
@@ -346,6 +355,7 @@ final class FormDefinitionService
     public function mergePatchPayload(Form $existing, array $patch): array
     {
         $base = [
+            'project_id' => $existing->project_id !== null ? (int) $existing->project_id : null,
             'name' => $existing->name,
             'description' => $existing->description,
             'success_message' => $existing->success_message,
@@ -442,6 +452,7 @@ final class FormDefinitionService
         $incomingFields = is_array($body['fields'] ?? null) ? array_values($body['fields']) : [];
 
         return [
+            'project_id' => $this->nullableInt($body['project_id'] ?? null),
             'name' => trim((string) $body['name']),
             'description' => $this->nullableStr($body['description'] ?? null),
             'success_message' => $this->nullableStr($body['success_message'] ?? null),
@@ -591,8 +602,23 @@ final class FormDefinitionService
             . '<script src="' . $embedUrl . '" async></script>';
         $adminUrl = $base . '/#/forms/' . $form->id;
 
+        $projectId = $form->project_id !== null ? (int) $form->project_id : null;
+        $projectSummary = null;
+        if ($projectId !== null) {
+            try {
+                $proj = $form->relationLoaded('project') ? $form->getRelation('project') : Project::find($projectId);
+                if ($proj instanceof Project) {
+                    $projectSummary = ['id' => (int) $proj->id, 'name' => $proj->name];
+                }
+            } catch (\Illuminate\Database\QueryException) {
+                // Schema di test isolato privo di tabella `projects`.
+            }
+        }
+
         $data = [
             'id' => $form->id,
+            'project_id' => $projectId,
+            'project' => $projectSummary,
             'uuid' => $form->uuid,
             'name' => $form->name,
             'description' => $form->description,

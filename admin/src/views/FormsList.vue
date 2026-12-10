@@ -1,30 +1,78 @@
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api/client'
 import { useAuth } from '../api/auth'
 import { useToast } from '../composables/useToast'
 import SnippetBox from '../components/SnippetBox.vue'
 
+const route = useRoute()
 const router = useRouter()
 const { can } = useAuth()
 const toast = useToast()
 
 const forms = ref([])
+const projects = ref([])
 const loading = ref(true)
 const expanded = ref(null)
 const statusFilter = ref('all')
+const projectFilter = ref(typeof route.query.project_id === 'string' ? route.query.project_id : 'all')
 const query = ref('')
+const collapsedGroups = reactive({})
 
 const filteredForms = computed(() => {
   const q = query.value.trim().toLowerCase()
   return forms.value.filter((f) => {
     if (statusFilter.value !== 'all' && f.status !== statusFilter.value) return false
+    if (projectFilter.value === 'none' && f.project_id !== null) return false
+    if (projectFilter.value !== 'all' && projectFilter.value !== 'none' && String(f.project_id || '') !== String(projectFilter.value)) {
+      return false
+    }
     // Ricerca anche per ID numerico ("15" o "#15"), utile come riferimento rapido.
     if (q && !f.name.toLowerCase().includes(q) && !f.uuid.toLowerCase().includes(q) && String(f.id) !== q.replace(/^#/, '')) return false
     return true
   })
 })
+
+const hasProjects = computed(() => projects.value.length > 0)
+
+// Raggruppa i form filtrati per progetto (ordinati alfabeticamente, "Senza progetto" in fondo).
+const groupedForms = computed(() => {
+  if (!hasProjects.value) {
+    return [{ key: 'all', id: null, name: null, items: filteredForms.value }]
+  }
+
+  const byProject = new Map()
+  const unassigned = []
+
+  for (const f of filteredForms.value) {
+    if (f.project_id) {
+      if (!byProject.has(f.project_id)) {
+        const proj = projects.value.find((p) => p.id === f.project_id)
+        byProject.set(f.project_id, {
+          key: `p-${f.project_id}`,
+          id: f.project_id,
+          name: f.project_name || proj?.name || `Progetto #${f.project_id}`,
+          items: [],
+        })
+      }
+      byProject.get(f.project_id).items.push(f)
+    } else {
+      unassigned.push(f)
+    }
+  }
+
+  const groups = Array.from(byProject.values()).sort((a, b) => a.name.localeCompare(b.name, 'it'))
+  if (unassigned.length > 0) {
+    groups.push({ key: 'none', id: null, name: 'Senza progetto', isUnassigned: true, items: unassigned })
+  }
+
+  return groups
+})
+
+function toggleGroup(key) {
+  collapsedGroups[key] = !collapsedGroups[key]
+}
 
 function statusLabel(status) {
   return { active: 'Attivo', draft: 'Bozza', disabled: 'Disabilitato' }[status] || status
@@ -33,8 +81,12 @@ function statusLabel(status) {
 async function load() {
   loading.value = true
   try {
-    const res = await api.get('/api/forms')
-    forms.value = res.data
+    const [formsRes, projectsRes] = await Promise.all([
+      api.get('/api/forms'),
+      api.get('/api/projects').catch(() => ({ data: [] })),
+    ])
+    forms.value = formsRes.data || []
+    projects.value = Array.isArray(projectsRes.data) ? projectsRes.data : []
   } catch (e) {
     toast.error(e.message || 'Errore nel caricamento dei form.')
   } finally {
@@ -149,6 +201,13 @@ onUnmounted(() => {
       <div class="search-box">
         <input v-model="query" type="search" placeholder="Cerca per nome, ID o UUID..." aria-label="Cerca form" />
       </div>
+      <div v-if="hasProjects" class="project-filter-box">
+        <select v-model="projectFilter" aria-label="Filtra per progetto">
+          <option value="all">Tutti i progetti</option>
+          <option v-for="p in projects" :key="p.id" :value="String(p.id)">{{ p.name }}</option>
+          <option value="none">Senza progetto</option>
+        </select>
+      </div>
       <div class="ed-tabs" role="tablist">
         <button type="button" role="tab" :aria-selected="statusFilter === 'all'" @click="statusFilter = 'all'">
           Tutti <span class="tab-count">{{ forms.length }}</span>
@@ -179,58 +238,97 @@ onUnmounted(() => {
       <p class="muted small" style="margin:4px 0 0">Prova a cambiare filtro o testo di ricerca.</p>
     </div>
 
-    <div v-for="form in filteredForms" :key="form.id" class="card form-item">
-      <div class="form-row">
-        <div class="form-info">
-          <div class="form-title-row">
-            <router-link
-              class="form-title"
-              :to="{ name: 'form-edit', params: { id: form.id } }"
-              :title="form.name"
+    <template v-else>
+      <section v-for="group in groupedForms" :key="group.key" class="project-group">
+        <div v-if="group.name !== null" class="project-group-head">
+          <button
+            type="button"
+            class="project-group-toggle"
+            :aria-expanded="!collapsedGroups[group.key]"
+            @click="toggleGroup(group.key)"
+          >
+            <svg
+              class="group-chevron"
+              :class="{ 'is-collapsed': !!collapsedGroups[group.key] }"
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
             >
-              {{ form.name }}
-            </router-link>
-          </div>
-          <div class="form-meta muted small">
-            <span class="badge" :class="form.status">{{ statusLabel(form.status) }}</span>
-            <router-link
-              v-if="form.status === 'active' && Array.isArray(form.warnings) && form.warnings.length && can('edit_forms')"
-              class="badge draft badge-link"
-              :to="{ name: 'form-edit', params: { id: form.id }, query: { tab: 'integrations' } }"
-              :title="form.warnings.join(' ') + ' Clicca per configurare.'"
-            >Senza notifiche</router-link>
-            <span
-              v-else-if="form.status === 'active' && Array.isArray(form.warnings) && form.warnings.length"
-              class="badge draft"
-              :title="form.warnings.join(' ')"
-            >Senza notifiche</span>
-            <span class="meta-sep" aria-hidden="true">·</span>
-            <span>ID <code>{{ form.id }}</code></span>
-            <span class="meta-sep" aria-hidden="true">·</span>
-            <span class="meta-uuid" :title="form.uuid">UUID <code>{{ form.uuid }}</code></span>
-            <span class="meta-sep" aria-hidden="true">·</span>
-            <span><strong>{{ form.submissions_count }}</strong> submission</span>
-          </div>
-        </div>
-        <div class="form-actions">
-          <button class="btn small secondary" type="button" @click="toggleSnippet(form.id)">
-            {{ expanded === form.id ? 'Chiudi snippet' : 'Snippet' }}
+              <polyline points="6 9 12 15 18 9" />
+            </svg>
+            <span class="project-group-name" :class="{ 'is-unassigned': group.isUnassigned }">{{ group.name }}</span>
+            <span class="badge disabled">{{ group.items.length }}</span>
           </button>
-          <router-link class="btn small secondary" :to="{ name: 'submissions', params: { id: form.id } }">
-            Submission
+          <router-link
+            v-if="group.id && can('create_forms')"
+            class="btn small ghost"
+            :to="{ name: 'form-new', query: { project_id: String(group.id) } }"
+          >
+            + Nuovo form
           </router-link>
-          <router-link class="btn small" :to="{ name: 'form-edit', params: { id: form.id } }">
-            {{ can('edit_forms') ? 'Modifica' : 'Dettaglio' }}
-          </router-link>
-          <button v-if="can('create_forms')" class="btn small secondary" type="button" @click="duplicate(form)">Duplica</button>
-          <button v-if="can('delete_forms')" class="btn small danger" type="button" @click="openDeleteModal(form)">Elimina</button>
         </div>
-      </div>
 
-      <div v-if="expanded === form.id" class="snippet-wrap">
-        <SnippetBox :uuid="form.uuid" />
-      </div>
-    </div>
+        <div v-show="!collapsedGroups[group.key]">
+          <div v-for="form in group.items" :key="form.id" class="card form-item">
+            <div class="form-row">
+              <div class="form-info">
+                <div class="form-title-row">
+                  <router-link
+                    class="form-title"
+                    :to="{ name: 'form-edit', params: { id: form.id } }"
+                    :title="form.name"
+                  >
+                    {{ form.name }}
+                  </router-link>
+                </div>
+                <div class="form-meta muted small">
+                  <span class="badge" :class="form.status">{{ statusLabel(form.status) }}</span>
+                  <router-link
+                    v-if="form.status === 'active' && Array.isArray(form.warnings) && form.warnings.length && can('edit_forms')"
+                    class="badge draft badge-link"
+                    :to="{ name: 'form-edit', params: { id: form.id }, query: { tab: 'integrations' } }"
+                    :title="form.warnings.join(' ') + ' Clicca per configurare.'"
+                  >Senza notifiche</router-link>
+                  <span
+                    v-else-if="form.status === 'active' && Array.isArray(form.warnings) && form.warnings.length"
+                    class="badge draft"
+                    :title="form.warnings.join(' ')"
+                  >Senza notifiche</span>
+                  <span class="meta-sep" aria-hidden="true">·</span>
+                  <span>ID <code>{{ form.id }}</code></span>
+                  <span class="meta-sep" aria-hidden="true">·</span>
+                  <span class="meta-uuid" :title="form.uuid">UUID <code>{{ form.uuid }}</code></span>
+                  <span class="meta-sep" aria-hidden="true">·</span>
+                  <span><strong>{{ form.submissions_count }}</strong> submission</span>
+                </div>
+              </div>
+              <div class="form-actions">
+                <button class="btn small secondary" type="button" @click="toggleSnippet(form.id)">
+                  {{ expanded === form.id ? 'Chiudi snippet' : 'Snippet' }}
+                </button>
+                <router-link class="btn small secondary" :to="{ name: 'submissions', params: { id: form.id } }">
+                  Submission
+                </router-link>
+                <router-link class="btn small" :to="{ name: 'form-edit', params: { id: form.id } }">
+                  {{ can('edit_forms') ? 'Modifica' : 'Dettaglio' }}
+                </router-link>
+                <button v-if="can('create_forms')" class="btn small secondary" type="button" @click="duplicate(form)">Duplica</button>
+                <button v-if="can('delete_forms')" class="btn small danger" type="button" @click="openDeleteModal(form)">Elimina</button>
+              </div>
+            </div>
+
+            <div v-if="expanded === form.id" class="snippet-wrap">
+              <SnippetBox :uuid="form.uuid" />
+            </div>
+          </div>
+        </div>
+      </section>
+    </template>
 
     <!-- Modale a doppio passaggio per eliminazione definitiva o disabilitazione sicura -->
     <div
@@ -386,7 +484,53 @@ onUnmounted(() => {
   margin-bottom: 16px;
 }
 .search-box {
-  width: 260px;
+  width: 240px;
+}
+.project-filter-box {
+  width: 210px;
+}
+.project-group {
+  margin-bottom: 18px;
+}
+.project-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+  padding: 2px 2px;
+}
+.project-group-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: transparent;
+  border: 0;
+  padding: 4px 6px 4px 2px;
+  margin: 0;
+  font: inherit;
+  color: var(--ed-ink);
+  cursor: pointer;
+  border-radius: var(--ed-r-sm);
+}
+.project-group-toggle:hover {
+  background: var(--ed-line-soft);
+}
+.project-group-name {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.project-group-name.is-unassigned {
+  color: var(--ed-muted);
+  font-weight: 600;
+}
+.group-chevron {
+  color: var(--ed-muted);
+  transition: transform 0.15s ease;
+}
+.group-chevron.is-collapsed {
+  transform: rotate(-90deg);
 }
 .toolbar-count {
   margin-left: auto;
@@ -591,7 +735,8 @@ onUnmounted(() => {
   }
 }
 @media (max-width: 640px) {
-  .search-box { width: 100%; }
+  .search-box,
+  .project-filter-box { width: 100%; }
   .toolbar-count { margin-left: 0; }
   .safe-alt-box {
     flex-direction: column;

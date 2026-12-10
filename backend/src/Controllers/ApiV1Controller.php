@@ -7,12 +7,14 @@ namespace Ecf\Controllers;
 use Ecf\Models\ApiIdempotencyKey;
 use Ecf\Models\ApiKey;
 use Ecf\Models\Form;
+use Ecf\Models\Project;
 use Ecf\Models\Submission;
 use Ecf\Services\ApiSchemaService;
 use Ecf\Services\Auditor;
 use Ecf\Services\FileStorage;
 use Ecf\Services\FormDefinitionService;
 use Ecf\Services\FormRenderer;
+use Ecf\Services\ProjectService;
 use Ecf\Support\Env;
 use Ecf\Support\Response;
 use Psr\Http\Message\ResponseInterface as Response7;
@@ -47,6 +49,117 @@ final class ApiV1Controller
             ->withStatus(200);
     }
 
+    /** GET /api/v1/projects → elenco progetti con conteggi (scope: forms:read). */
+    public function listProjects(Request $request, Response7 $response): Response7
+    {
+        $items = (new ProjectService())->listWithStats(null);
+
+        return Response::success($response, ['items' => $items]);
+    }
+
+    /** GET /api/v1/projects/{id} → dettaglio singolo progetto (scope: forms:read). */
+    public function getProject(Request $request, Response7 $response, array $args): Response7
+    {
+        $project = Project::find((int) $args['id']);
+        if ($project === null) {
+            return Response::error($response, 'Progetto non trovato.', 404);
+        }
+
+        $forms = $project->forms()->withCount('submissions')->get();
+        $service = new ProjectService();
+        $data = $service->serialize($project, [
+            'forms_count' => $forms->count(),
+            'active_forms_count' => $forms->where('status', 'active')->count(),
+            'submissions_count' => (int) $forms->sum('submissions_count'),
+        ]);
+        $data['forms'] = $forms->map(fn (Form $f) => [
+            'id' => $f->id,
+            'uuid' => $f->uuid,
+            'name' => $f->name,
+            'status' => $f->status,
+            'submissions_count' => (int) ($f->submissions_count ?? 0),
+        ])->values();
+
+        return Response::success($response, $data);
+    }
+
+    /** POST /api/v1/projects → crea un progetto (scope: forms:write). */
+    public function createProject(Request $request, Response7 $response): Response7
+    {
+        $body = $this->parsedJsonBody($request);
+        if ($body === null) {
+            return Response::error($response, 'Body JSON non valido o mancante.', 400);
+        }
+
+        $service = new ProjectService();
+        $errors = $service->validate($body, false);
+        if ($errors !== []) {
+            return Response::validationError($response, $errors);
+        }
+
+        $project = new Project($service->extractAttributes($body, false));
+        $project->save();
+
+        return Response::success(
+            $response,
+            $service->serialize($project, ['forms_count' => 0, 'active_forms_count' => 0, 'submissions_count' => 0]),
+            'Progetto creato.',
+            201
+        );
+    }
+
+    /** PATCH /api/v1/projects/{id} → modifica parziale progetto (scope: forms:write). */
+    public function patchProject(Request $request, Response7 $response, array $args): Response7
+    {
+        $project = Project::find((int) $args['id']);
+        if ($project === null) {
+            return Response::error($response, 'Progetto non trovato.', 404);
+        }
+
+        $body = $this->parsedJsonBody($request);
+        if ($body === null) {
+            return Response::error($response, 'Body JSON non valido o mancante.', 400);
+        }
+
+        $service = new ProjectService();
+        $errors = $service->validate($body, true);
+        if ($errors !== []) {
+            return Response::validationError($response, $errors);
+        }
+
+        $project->fill($service->extractAttributes($body, true));
+        $project->save();
+
+        $forms = $project->forms()->withCount('submissions')->get(['id', 'status']);
+
+        return Response::success(
+            $response,
+            $service->serialize($project, [
+                'forms_count' => $forms->count(),
+                'active_forms_count' => $forms->where('status', 'active')->count(),
+                'submissions_count' => (int) $forms->sum('submissions_count'),
+            ]),
+            'Progetto aggiornato.'
+        );
+    }
+
+    /** DELETE /api/v1/projects/{id} → elimina il progetto scollegando i form (scope: forms:delete). */
+    public function deleteProject(Request $request, Response7 $response, array $args): Response7
+    {
+        $project = Project::find((int) $args['id']);
+        if ($project === null) {
+            return Response::error($response, 'Progetto non trovato.', 404);
+        }
+
+        $detached = (new ProjectService())->deleteAndDetachForms($project);
+
+        return Response::success($response, [
+            'deleted' => true,
+            'id' => (int) $args['id'],
+            'detached_forms' => $detached,
+        ], 'Progetto eliminato.');
+    }
+
     /** GET /api/v1/forms → lista paginata e filtrabile (scope: forms:read). */
     public function listForms(Request $request, Response7 $response): Response7
     {
@@ -55,6 +168,7 @@ final class ApiV1Controller
         $perPage = min(100, max(1, (int) ($query['per_page'] ?? 25)));
         $status = isset($query['status']) ? trim((string) $query['status']) : '';
         $search = isset($query['q']) ? trim((string) $query['q']) : '';
+        $projectFilter = isset($query['project_id']) ? trim((string) $query['project_id']) : '';
 
         if ($status !== '' && !in_array($status, FormDefinitionService::STATUSES, true)) {
             return Response::validationError($response, [
@@ -65,6 +179,11 @@ final class ApiV1Controller
         $builder = Form::withCount('submissions')->orderByDesc('id');
         if ($status !== '') {
             $builder->where('status', $status);
+        }
+        if ($projectFilter === 'none') {
+            $builder->whereNull('project_id');
+        } elseif ($projectFilter !== '' && ctype_digit($projectFilter) && (int) $projectFilter > 0) {
+            $builder->where('project_id', (int) $projectFilter);
         }
         if ($search !== '') {
             $like = '%' . str_replace(['%', '_'], ['\\%', '\\_'], $search) . '%';
@@ -162,6 +281,15 @@ final class ApiV1Controller
                 "Permesso insufficiente: per creare un form con status '{$requestedStatus}' serve lo scope 'forms:publish' (oppure crea in 'draft').",
                 403
             );
+        }
+
+        // Se il form nasce in un progetto, precompila i default del progetto
+        // per i campi non esplicitamente specificati nel payload.
+        if (isset($body['project_id']) && is_numeric($body['project_id']) && (int) $body['project_id'] > 0) {
+            $project = Project::find((int) $body['project_id']);
+            if ($project !== null) {
+                $body = (new ProjectService())->applyDefaultsToNewFormPayload($body, $project);
+            }
         }
 
         $service = new FormDefinitionService();
@@ -338,6 +466,15 @@ final class ApiV1Controller
         $body = $this->parsedJsonBody($request);
         if ($body === null) {
             return Response::error($response, 'Body JSON non valido o mancante.', 400);
+        }
+
+        // Se il form nasce in un progetto, precompila i default del progetto
+        // per i campi non esplicitamente specificati nel payload.
+        if (isset($body['project_id']) && is_numeric($body['project_id']) && (int) $body['project_id'] > 0) {
+            $project = Project::find((int) $body['project_id']);
+            if ($project !== null) {
+                $body = (new ProjectService())->applyDefaultsToNewFormPayload($body, $project);
+            }
         }
 
         $service = new FormDefinitionService();

@@ -14,7 +14,8 @@ const loading = ref(true)
 const roleFilter = ref('all')
 const query = ref('')
 
-// Elenco form per l'assegnazione a Viewer/Editor (accesso limitato).
+// Elenco progetti e form per l'assegnazione a Viewer/Editor (accesso limitato).
+const allProjects = ref([])
 const allForms = ref([])
 const formQuery = ref('')
 const limitForms = ref(false)
@@ -27,8 +28,14 @@ const visibleForms = computed(() => {
 function formName(id) {
   return allForms.value.find((f) => f.id === id)?.name || `Form #${id}`
 }
+function projectName(id) {
+  return allProjects.value.find((p) => p.id === id)?.name || `Progetto #${id}`
+}
 function formsTitle(u) {
   return (u.form_ids || []).map((id) => `#${id} ${formName(id)}`).join('\n')
+}
+function projectsTitle(u) {
+  return (u.project_ids || []).map((id) => projectName(id)).join('\n')
 }
 
 // Modale creazione / modifica
@@ -44,6 +51,7 @@ const form = reactive({
   can_view_audit_logs: false,
   send_invite: false,
   password: '',
+  project_ids: [],
   form_ids: [],
 })
 
@@ -71,6 +79,7 @@ async function load() {
   try {
     const res = await api.get('/api/users')
     users.value = res.data.items || []
+    allProjects.value = res.data.projects || []
     assignableRoles.value = res.data.assignable_roles || []
     roleLabels.value = res.data.role_labels || {}
     mailConfigured.value = !!res.data.mail_configured
@@ -96,6 +105,7 @@ function openCreate() {
   form.can_view_audit_logs = false
   form.send_invite = mailConfigured.value
   form.password = ''
+  form.project_ids = []
   form.form_ids = []
   limitForms.value = false
   formQuery.value = ''
@@ -112,22 +122,26 @@ function openEdit(u) {
   form.can_view_audit_logs = !!u.audit_logs_granted
   form.send_invite = false
   form.password = ''
+  form.project_ids = [...(u.project_ids || [])]
   form.form_ids = [...(u.form_ids || [])]
-  limitForms.value = form.form_ids.length > 0
+  limitForms.value = form.project_ids.length > 0 || form.form_ids.length > 0
   formQuery.value = ''
   modalOpen.value = true
 }
 
-// Viewer/Editor: [] = tutti i form; altrimenti solo quelli selezionati.
+// Viewer/Editor: entrambi [] = tutti i form; altrimenti unione di progetti + form selezionati.
 function withFormIds(payload) {
-  if (canLimitForms.value) payload.form_ids = limitForms.value ? [...form.form_ids] : []
+  if (canLimitForms.value) {
+    payload.project_ids = limitForms.value ? [...form.project_ids] : []
+    payload.form_ids = limitForms.value ? [...form.form_ids] : []
+  }
   return payload
 }
 
 async function submitModal() {
   formErrors.value = {}
-  if (canLimitForms.value && limitForms.value && form.form_ids.length === 0) {
-    formErrors.value = { form_ids: ['Seleziona almeno un form, oppure scegli «Tutti i form».'] }
+  if (canLimitForms.value && limitForms.value && form.project_ids.length === 0 && form.form_ids.length === 0) {
+    formErrors.value = { form_ids: ['Seleziona almeno un progetto o un form, oppure scegli «Tutti i form».'] }
     return
   }
   saving.value = true
@@ -279,6 +293,13 @@ onMounted(load)
                     + Log
                   </span>
                   <span
+                    v-if="u.project_ids?.length && (u.role === 'viewer' || u.role === 'editor')"
+                    class="badge info"
+                    :title="projectsTitle(u)"
+                  >
+                    {{ u.project_ids.length === 1 ? '1 progetto' : `${u.project_ids.length} progetti` }}
+                  </span>
+                  <span
                     v-if="u.form_ids?.length && (u.role === 'viewer' || u.role === 'editor')"
                     class="badge info"
                     :title="formsTitle(u)"
@@ -388,27 +409,43 @@ onMounted(load)
           </div>
 
           <div v-if="canLimitForms" class="form-row audit-grant-box">
-            <div class="field-label" style="margin-bottom:6px">Accesso ai form</div>
+            <div class="field-label" style="margin-bottom:6px">Accesso a progetti e form</div>
             <label class="flex" style="font-size:13.5px;cursor:pointer">
               <input type="radio" :value="false" v-model="limitForms" />
               Tutti i form
             </label>
             <label class="flex" style="font-size:13.5px;cursor:pointer;margin-top:4px">
               <input type="radio" :value="true" v-model="limitForms" />
-              Solo i form selezionati (e i relativi invii)
+              Solo i progetti e/o form selezionati (e i relativi invii)
             </label>
             <template v-if="limitForms">
-              <input v-model="formQuery" type="search" placeholder="Cerca per nome o ID..." style="margin-top:8px" />
-              <div class="form-pick">
-                <label v-for="f in visibleForms" :key="f.id" class="flex form-pick-item">
-                  <input type="checkbox" :value="f.id" v-model="form.form_ids" />
-                  <span class="muted small" style="min-width:32px">#{{ f.id }}</span>
-                  <span>{{ f.name }}</span>
-                </label>
-                <p v-if="!visibleForms.length" class="muted small" style="margin:6px 0">Nessun form trovato.</p>
+              <div v-if="allProjects.length" style="margin-top:10px">
+                <div class="small" style="font-weight:600;margin-bottom:4px">Progetti interi (include anche i form futuri)</div>
+                <div class="form-pick" style="max-height:130px">
+                  <label v-for="p in allProjects" :key="p.id" class="flex form-pick-item">
+                    <input type="checkbox" :value="p.id" v-model="form.project_ids" />
+                    <span>{{ p.name }}</span>
+                  </label>
+                </div>
               </div>
-              <div class="muted small">{{ form.form_ids.length }} selezionati</div>
+
+              <div style="margin-top:10px">
+                <div class="small" style="font-weight:600;margin-bottom:4px">Form singoli aggiuntivi</div>
+                <input v-model="formQuery" type="search" placeholder="Cerca per nome o ID..." />
+                <div class="form-pick">
+                  <label v-for="f in visibleForms" :key="f.id" class="flex form-pick-item">
+                    <input type="checkbox" :value="f.id" v-model="form.form_ids" />
+                    <span class="muted small" style="min-width:32px">#{{ f.id }}</span>
+                    <span>{{ f.name }}</span>
+                  </label>
+                  <p v-if="!visibleForms.length" class="muted small" style="margin:6px 0">Nessun form trovato.</p>
+                </div>
+              </div>
+              <div class="muted small" style="margin-top:4px">
+                {{ form.project_ids.length }} progetti · {{ form.form_ids.length }} form singoli selezionati
+              </div>
             </template>
+            <p v-if="formErrors.project_ids" class="alert error small" style="margin-top:6px">{{ formErrors.project_ids[0] }}</p>
             <p v-if="formErrors.form_ids" class="alert error small" style="margin-top:6px">{{ formErrors.form_ids[0] }}</p>
           </div>
 

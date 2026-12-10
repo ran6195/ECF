@@ -12,6 +12,7 @@ const live = useSubmissionsLive()
 
 const items = ref([])
 const forms = ref([])
+const projects = ref([])
 const pagination = ref({ page: 1, per_page: 25, total: 0, last_page: 1 })
 const activeCount = ref(0)
 const trashedCount = ref(0)
@@ -28,6 +29,7 @@ const allPageSelected = computed(() =>
 
 const filters = reactive({
   q: '',
+  project_id: '',
   form_id: '',
   origin: '',
   integration_status: '',
@@ -36,8 +38,15 @@ const filters = reactive({
   per_page: 25,
 })
 
+const filteredFormsForSelect = computed(() => {
+  if (!filters.project_id) return forms.value
+  if (filters.project_id === 'none') return forms.value.filter((f) => !f.project_id)
+  return forms.value.filter((f) => String(f.project_id || '') === String(filters.project_id))
+})
+
 const hasActiveFilters = computed(() => !!(
   filters.q.trim() ||
+  filters.project_id ||
   filters.form_id ||
   filters.origin ||
   filters.integration_status ||
@@ -52,6 +61,7 @@ function buildQueryParams(page = 1, includePaging = true) {
     params.set('per_page', String(filters.per_page))
   }
   if (filters.q.trim()) params.set('q', filters.q.trim())
+  if (filters.project_id) params.set('project_id', String(filters.project_id))
   if (filters.form_id) params.set('form_id', String(filters.form_id))
   if (filters.origin) params.set('origin', filters.origin)
   if (filters.integration_status) params.set('integration_status', filters.integration_status)
@@ -72,6 +82,9 @@ async function load(page = 1, { silent = false } = {}) {
     if (typeof res.data.trashed_count === 'number') trashedCount.value = res.data.trashed_count
     if (Array.isArray(res.data.forms)) {
       forms.value = res.data.forms
+    }
+    if (Array.isArray(res.data.projects)) {
+      projects.value = res.data.projects
     }
     if (!silent) selectedIds.value = []
     if (!trashView.value && page === 1 && !hasActiveFilters.value && items.value[0]?.id) {
@@ -175,6 +188,7 @@ function resetFilters() {
   clearTimeout(searchTimer)
   resettingFilters = true
   filters.q = ''
+  filters.project_id = ''
   filters.form_id = ''
   filters.origin = ''
   filters.integration_status = ''
@@ -234,6 +248,18 @@ watch(() => filters.q, () => {
   clearTimeout(searchTimer)
   searchTimer = setTimeout(() => load(1), 550)
 })
+
+watch(
+  () => filters.project_id,
+  () => {
+    if (resettingFilters) return
+    if (filters.form_id && !filteredFormsForSelect.value.some((f) => String(f.id) === String(filters.form_id))) {
+      filters.form_id = ''
+      return
+    }
+    load(1)
+  }
+)
 
 watch(
   () => [filters.form_id, filters.origin, filters.integration_status, filters.date_from, filters.date_to, filters.per_page],
@@ -332,11 +358,20 @@ onUnmounted(() => {
           />
         </div>
 
+        <div v-if="projects.length" class="filter-field">
+          <label class="field-label" for="sub-project">Progetto</label>
+          <select id="sub-project" v-model="filters.project_id">
+            <option value="">Tutti i progetti</option>
+            <option v-for="p in projects" :key="p.id" :value="String(p.id)">{{ p.name }}</option>
+            <option value="none">Senza progetto</option>
+          </select>
+        </div>
+
         <div class="filter-field">
           <label class="field-label" for="sub-form">Form</label>
           <select id="sub-form" v-model="filters.form_id">
             <option value="">Tutti i form</option>
-            <option v-for="f in forms" :key="f.id" :value="f.id">{{ f.name }}</option>
+            <option v-for="f in filteredFormsForSelect" :key="f.id" :value="f.id">{{ f.name }}</option>
           </select>
         </div>
 

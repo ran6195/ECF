@@ -54,6 +54,7 @@ final class AuditCatalog
 
     /** @var array<string, string> */
     public const SUBJECTS = [
+        'project' => 'Progetto',
         'form' => 'Form',
         'form_field' => 'Campo form',
         'user' => 'Utente',
@@ -72,6 +73,7 @@ final class AuditCatalog
         'password_reset' => 'Impostazione nuova password via link',
         'user.invited' => 'Invio email di invito utente',
         'user.forms_assigned' => 'Modifica form assegnati all\'utente',
+        'user.projects_assigned' => 'Modifica progetti assegnati all\'utente',
         'api_key.created' => 'Creazione chiave API',
         'api_key.revoked' => 'Revoca chiave API',
         'api_key.deleted' => 'Eliminazione chiave API',
@@ -85,6 +87,9 @@ final class AuditCatalog
         'submission.restored' => 'Ripristino submission dal cestino',
 
         // --- Modifiche modelli (category: change) ---
+        'project.created' => 'Creazione progetto',
+        'project.updated' => 'Modifica progetto',
+        'project.deleted' => 'Eliminazione progetto',
         'form.created' => 'Creazione form',
         'form.updated' => 'Modifica form',
         'form.deleted' => 'Eliminazione form',
@@ -111,6 +116,13 @@ final class AuditCatalog
         'POST /api/auth/change-password' => 'Richiesta cambio password',
         'POST /api/auth/forgot-password' => 'Richiesta email recupero password',
         'POST /api/auth/reset-password' => 'Conferma nuova password da link',
+
+        // --- Rotte Admin Progetti ---
+        'GET /api/projects' => 'Elenco progetti',
+        'GET /api/projects/{id:[0-9]+}' => 'Dettaglio progetto',
+        'POST /api/projects' => 'Creazione nuovo progetto',
+        'PUT /api/projects/{id:[0-9]+}' => 'Modifica progetto',
+        'DELETE /api/projects/{id:[0-9]+}' => 'Eliminazione progetto',
 
         // --- Rotte Admin Form ---
         'GET /api/forms' => 'Elenco form',
@@ -161,6 +173,11 @@ final class AuditCatalog
         // --- Rotte API v1 (machine-to-machine / AI) ---
         'GET /api/v1/schema' => 'API v1 · Lettura schema',
         'GET /api/v1/openapi.json' => 'API v1 · Lettura OpenAPI',
+        'GET /api/v1/projects' => 'API v1 · Elenco progetti',
+        'POST /api/v1/projects' => 'API v1 · Creazione progetto',
+        'GET /api/v1/projects/{id:[0-9]+}' => 'API v1 · Dettaglio progetto',
+        'PATCH /api/v1/projects/{id:[0-9]+}' => 'API v1 · Modifica parziale progetto',
+        'DELETE /api/v1/projects/{id:[0-9]+}' => 'API v1 · Eliminazione progetto',
         'GET /api/v1/forms' => 'API v1 · Elenco form',
         'POST /api/v1/forms' => 'API v1 · Creazione form',
         'POST /api/v1/forms/preview' => 'API v1 · Anteprima/validazione form',

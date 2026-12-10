@@ -6,10 +6,12 @@ namespace Ecf\Models;
 
 use Ecf\Models\Concerns\Auditable;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
  * @property int $id
+ * @property int|null $project_id
  * @property string $uuid
  * @property string $name
  * @property string|null $description
@@ -47,6 +49,7 @@ class Form extends Model
     protected $table = 'forms';
 
     protected $fillable = [
+        'project_id',
         'uuid',
         'name',
         'description',
@@ -80,6 +83,7 @@ class Form extends Model
     ];
 
     protected $casts = [
+        'project_id' => 'integer',
         'allowed_origins' => 'array',
         'style' => 'array',
         'recaptcha_enabled' => 'boolean',
@@ -153,6 +157,11 @@ class Form extends Model
         $style = $this->style ?? [];
 
         return is_string($style['customCss'] ?? null) ? $style['customCss'] : '';
+    }
+
+    public function project(): BelongsTo
+    {
+        return $this->belongsTo(Project::class);
     }
 
     public function fields(): HasMany

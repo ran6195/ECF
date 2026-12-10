@@ -51,8 +51,18 @@ final class McpServerTest extends TestCase
 
         $schema = $capsule->schema();
 
+        $schema->create('projects', function (Blueprint $t) {
+            $t->id();
+            $t->string('name', 190);
+            $t->text('description')->nullable();
+            $t->text('default_allowed_origins')->nullable();
+            $t->text('default_notify_recipients')->nullable();
+            $t->timestamps();
+        });
+
         $schema->create('forms', function (Blueprint $t) {
             $t->id();
+            $t->unsignedBigInteger('project_id')->nullable();
             $t->string('uuid', 36)->unique();
             $t->string('name', 190);
             $t->text('description')->nullable();
@@ -200,6 +210,7 @@ final class McpServerTest extends TestCase
         Capsule::table('submissions')->delete();
         Capsule::table('form_fields')->delete();
         Capsule::table('forms')->delete();
+        Capsule::table('projects')->delete();
         Capsule::table('api_keys')->delete();
     }
 
@@ -451,7 +462,7 @@ final class McpServerTest extends TestCase
         $readTools = array_column($this->decodeJson($resRead)['result']['tools'], 'name');
 
         self::assertEqualsCanonicalizing(
-            ['get_schema', 'list_forms', 'get_form', 'preview_form'],
+            ['get_schema', 'list_projects', 'list_forms', 'get_form', 'preview_form'],
             $readTools
         );
 
@@ -462,7 +473,11 @@ final class McpServerTest extends TestCase
         ], $fullToken);
         $fullTools = array_column($this->decodeJson($resFull)['result']['tools'], 'name');
 
-        self::assertCount(11, $fullTools);
+        self::assertCount(15, $fullTools);
+        self::assertContains('list_projects', $fullTools);
+        self::assertContains('create_project', $fullTools);
+        self::assertContains('update_project', $fullTools);
+        self::assertContains('delete_project', $fullTools);
         self::assertContains('create_form', $fullTools);
         self::assertContains('delete_form', $fullTools);
         self::assertContains('list_form_submissions', $fullTools);
@@ -727,7 +742,7 @@ final class McpServerTest extends TestCase
         // La notifica non produce risposta → 3 risposte nel batch
         self::assertCount(3, $batch);
         self::assertSame('r1', $batch[0]['id']);
-        self::assertCount(2, $batch[0]['result']['resources']);
+        self::assertCount(3, $batch[0]['result']['resources']);
 
         self::assertSame('r2', $batch[1]['id']);
         self::assertSame('ecf://schema', $batch[1]['result']['contents'][0]['uri']);

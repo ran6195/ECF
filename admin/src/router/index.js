@@ -5,6 +5,7 @@ const routes = [
   { path: '/login', name: 'login', component: () => import('../views/Login.vue'), meta: { public: true } },
   { path: '/reset-password', name: 'reset-password', component: () => import('../views/ResetPassword.vue'), meta: { public: true } },
   { path: '/', name: 'forms', component: () => import('../views/FormsList.vue') },
+  { path: '/projects', name: 'projects', component: () => import('../views/Projects.vue'), meta: { capability: 'manage_projects' } },
   { path: '/forms/new', name: 'form-new', component: () => import('../views/FormBuilder.vue'), meta: { capability: 'create_forms' } },
   { path: '/forms/:id', name: 'form-edit', component: () => import('../views/FormBuilder.vue'), props: true },
   { path: '/forms/:id/submissions', name: 'submissions', component: () => import('../views/Submissions.vue'), props: true },

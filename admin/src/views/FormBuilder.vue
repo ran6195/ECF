@@ -24,6 +24,7 @@ const canViewSecrets = computed(() => can('view_secrets'))
 
 const form = reactive({
   id: null,
+  project_id: null,
   uuid: '',
   name: '',
   description: '',
@@ -232,6 +233,66 @@ function onBrevoSave({ api_key, list_id, mapping }) {
   toast.info('Configurazione Brevo pronta: clicca "Salva modifiche" per applicarla.')
 }
 
+// Progetti disponibili per associare il form e precompilare/applicare i default del cliente.
+const projects = ref([])
+const selectedProject = computed(() =>
+  projects.value.find((p) => Number(p.id) === Number(form.project_id)) || null
+)
+const selectedProjectHasDefaults = computed(() => {
+  const p = selectedProject.value
+  if (!p) return false
+  return (
+    (Array.isArray(p.default_allowed_origins) && p.default_allowed_origins.length > 0) ||
+    (Array.isArray(p.default_notify_recipients) && p.default_notify_recipients.length > 0)
+  )
+})
+
+function applyProjectDefaults(project, { onlyEmpty = false, silent = false } = {}) {
+  if (!project) return
+  let applied = 0
+  const origins = Array.isArray(project.default_allowed_origins) ? project.default_allowed_origins : []
+  if (origins.length && (!onlyEmpty || !originsText.value.trim())) {
+    originsText.value = origins.join('\n')
+    applied++
+  }
+  const recipients = Array.isArray(project.default_notify_recipients) ? project.default_notify_recipients : []
+  if (recipients.length && (!onlyEmpty || !notifyRecipientsText.value.trim())) {
+    notifyRecipientsText.value = recipients.join('\n')
+    if (!onlyEmpty || !form.notify_enabled) {
+      form.notify_enabled = true
+    }
+    applied++
+  }
+  if (!silent && applied > 0) {
+    toast.info(`Default del progetto "${project.name}" applicati (ricorda di salvare il form).`)
+  }
+}
+
+function onProjectSelectChange() {
+  // Su un nuovo form, cambiare progetto precompila automaticamente i campi ancora vuoti.
+  if (!isEdit.value && selectedProject.value) {
+    applyProjectDefaults(selectedProject.value, { onlyEmpty: true, silent: false })
+  }
+}
+
+async function loadProjects() {
+  try {
+    const res = await api.get('/api/projects')
+    projects.value = Array.isArray(res.data) ? res.data : []
+    // Se arriviamo su /forms/new?project_id=..., preseleziona il progetto e applica i default.
+    if (!isEdit.value && route.query.project_id) {
+      const qid = Number(route.query.project_id)
+      const match = projects.value.find((p) => Number(p.id) === qid)
+      if (match) {
+        form.project_id = match.id
+        applyProjectDefaults(match, { onlyEmpty: true, silent: true })
+      }
+    }
+  } catch {
+    // Non bloccante
+  }
+}
+
 // allowed_origins gestito come testo (una origine per riga).
 const originsText = ref('')
 
@@ -358,6 +419,7 @@ function buildPayload() {
     .filter(Boolean)
 
   return {
+    project_id: form.project_id ? Number(form.project_id) : null,
     name: form.name,
     description: form.description,
     success_message: form.success_message,
@@ -468,6 +530,7 @@ function onKeydown(e) {
 
 onMounted(() => {
   load()
+  loadProjects()
   // Solo chi può modificare il form ha accesso alle impostazioni email/SMTP.
   if (canEdit.value) {
     ensureMailStatus()
@@ -676,6 +739,34 @@ onUnmounted(() => {
                 Solo Admin e Super Admin possono cambiare lo stato di pubblicazione.
               </p>
             </div>
+          </div>
+
+          <div class="form-row">
+            <label class="field-label">Progetto (cliente / sito)</label>
+            <div class="flex wrap" style="gap:8px;align-items:center">
+              <select
+                v-model="form.project_id"
+                :disabled="!canEdit"
+                style="flex:1;min-width:220px"
+                @change="onProjectSelectChange"
+              >
+                <option :value="null">— Senza progetto —</option>
+                <option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }}</option>
+              </select>
+              <button
+                v-if="canEdit && selectedProjectHasDefaults"
+                type="button"
+                class="btn small secondary"
+                title="Copia origini CORS e destinatari notifica dal progetto selezionato"
+                @click="applyProjectDefaults(selectedProject, { onlyEmpty: false, silent: false })"
+              >
+                Applica default progetto
+              </button>
+            </div>
+            <p v-if="fieldErrors.project_id" class="alert error small" style="margin-top:6px">{{ fieldErrors.project_id[0] }}</p>
+            <p v-else class="muted small" style="margin:4px 0 0">
+              Raggruppa il form nell'elenco e consente di precompilare origini CORS e destinatari notifica del cliente.
+            </p>
           </div>
 
           <div class="form-row">

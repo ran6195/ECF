@@ -11,6 +11,7 @@ const toast = useToast()
 
 const items = ref([])
 const forms = ref([])
+const projects = ref([])
 const categories = ref({
   access: 'Accesso',
   view: 'Visualizzazione',
@@ -46,6 +47,7 @@ let liveTimer = null
 
 const filters = reactive({
   user: typeof route.query.user === 'string' ? route.query.user : '',
+  project_id: typeof route.query.project_id === 'string' ? route.query.project_id : '',
   form_id: typeof route.query.form_id === 'string' ? route.query.form_id : '',
   category: typeof route.query.category === 'string' ? route.query.category : '',
   outcome: typeof route.query.outcome === 'string' ? route.query.outcome : '',
@@ -59,6 +61,7 @@ const filters = reactive({
 
 const hasActiveFilters = computed(() => !!(
   filters.user.trim() ||
+  filters.project_id ||
   filters.form_id ||
   filters.category ||
   filters.outcome ||
@@ -76,6 +79,7 @@ function buildQueryParams(page = 1, includePaging = true) {
     params.set('per_page', String(filters.per_page))
   }
   if (filters.user.trim()) params.set('user', filters.user.trim())
+  if (filters.project_id) params.set('project_id', String(filters.project_id))
   if (filters.form_id) params.set('form_id', String(filters.form_id))
   if (filters.category) params.set('category', filters.category)
   if (filters.outcome) params.set('outcome', filters.outcome)
@@ -97,6 +101,7 @@ async function load(page = 1, { silent = false } = {}) {
 
     const f = res.data.filters || {}
     if (Array.isArray(f.forms)) forms.value = f.forms
+    if (Array.isArray(f.projects)) projects.value = f.projects
     if (f.categories) categories.value = f.categories
     if (f.outcomes) outcomes.value = f.outcomes
     if (f.channels) channels.value = f.channels
@@ -175,6 +180,7 @@ function resetFilters() {
   clearTimeout(textTimer)
   resettingFilters = true
   filters.user = ''
+  filters.project_id = ''
   filters.form_id = ''
   filters.category = ''
   filters.outcome = ''
@@ -350,7 +356,7 @@ watch(
 )
 
 watch(
-  () => [filters.form_id, filters.category, filters.outcome, filters.channel, filters.date_from, filters.date_to, filters.per_page],
+  () => [filters.project_id, filters.form_id, filters.category, filters.outcome, filters.channel, filters.date_from, filters.date_to, filters.per_page],
   () => {
     if (resettingFilters) return
     load(1)
@@ -424,6 +430,15 @@ onUnmounted(() => {
             placeholder="Nome o email..."
             @keyup.enter="load(1)"
           />
+        </div>
+
+        <div v-if="projects.length" class="filter-field">
+          <label class="field-label" for="au-project">Progetto</label>
+          <select id="au-project" v-model="filters.project_id">
+            <option value="">Tutti i progetti</option>
+            <option v-for="p in projects" :key="p.id" :value="String(p.id)">{{ p.name }}</option>
+            <option value="none">Senza progetto</option>
+          </select>
         </div>
 
         <div class="filter-field">

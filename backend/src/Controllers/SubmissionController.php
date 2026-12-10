@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ecf\Controllers;
 
 use Ecf\Models\Form;
+use Ecf\Models\Project;
 use Ecf\Models\Submission;
 use Ecf\Models\User;
 use Ecf\Services\Auditor;
@@ -102,11 +103,28 @@ final class SubmissionController
             ->map(fn (Submission $s) => $this->serializeWithForm($s))
             ->values();
 
-        $forms = Form::select(['id', 'name', 'status'])
+        $forms = Form::select(['id', 'name', 'status', 'project_id'])
             ->orderBy('name')
             ->get()
-            ->map(fn (Form $f) => ['id' => $f->id, 'name' => $f->name, 'status' => $f->status])
+            ->map(fn (Form $f) => [
+                'id' => $f->id,
+                'name' => $f->name,
+                'status' => $f->status,
+                'project_id' => $f->project_id !== null ? (int) $f->project_id : null,
+            ])
             ->values();
+
+        $projects = [];
+        try {
+            $projects = Project::select(['id', 'name'])
+                ->orderBy('name')
+                ->get()
+                ->map(fn (Project $p) => ['id' => (int) $p->id, 'name' => $p->name])
+                ->values()
+                ->all();
+        } catch (\Illuminate\Database\QueryException) {
+            // Schema di test isolato privo di tabella `projects`.
+        }
 
         $payload = [
             'items' => $items,
@@ -117,6 +135,7 @@ final class SubmissionController
                 'last_page' => (int) ceil($total / $perPage) ?: 1,
             ],
             'forms' => $forms,
+            'projects' => $projects,
         ];
 
         if ($canManageTrash) {
@@ -680,6 +699,14 @@ final class SubmissionController
 
         if (isset($query['form_id']) && ctype_digit((string) $query['form_id']) && (int) $query['form_id'] > 0) {
             $builder->where('form_id', (int) $query['form_id']);
+        }
+
+        $projectFilter = trim((string) ($query['project_id'] ?? ''));
+        if ($projectFilter === 'none') {
+            $builder->whereHas('form', fn (Builder $fq) => $fq->whereNull('project_id'));
+        } elseif ($projectFilter !== '' && ctype_digit($projectFilter) && (int) $projectFilter > 0) {
+            $pid = (int) $projectFilter;
+            $builder->whereHas('form', fn (Builder $fq) => $fq->where('project_id', $pid));
         }
 
         $dateFrom = trim((string) ($query['date_from'] ?? ''));

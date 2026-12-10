@@ -7,6 +7,7 @@ namespace Ecf\Services;
 use Ecf\Models\ApiKey;
 use Ecf\Models\AuditLog;
 use Ecf\Models\Form;
+use Ecf\Models\Project;
 use Ecf\Models\Submission;
 use Illuminate\Database\Eloquent\Builder;
 
@@ -137,7 +138,13 @@ final class McpServerService
             [
                 'uri' => 'ecf://forms',
                 'name' => 'Elenco form ECF',
-                'description' => 'Indice sintetico di tutti i form presenti in ECF (ID, UUID, nome, stato, conteggio submission).',
+                'description' => 'Indice sintetico di tutti i form presenti in ECF (ID, UUID, progetto, nome, stato, conteggio submission).',
+                'mimeType' => 'application/json',
+            ],
+            [
+                'uri' => 'ecf://projects',
+                'name' => 'Elenco progetti ECF',
+                'description' => 'Indice dei progetti/clienti con default CORS, destinatari notifica e conteggio form.',
                 'mimeType' => 'application/json',
             ],
         ];
@@ -171,6 +178,7 @@ final class McpServerService
         if ($uri === 'ecf://forms') {
             $forms = Form::withCount('submissions')->orderByDesc('id')->get()->map(fn (Form $f) => [
                 'id' => $f->id,
+                'project_id' => $f->project_id !== null ? (int) $f->project_id : null,
                 'uuid' => $f->uuid,
                 'name' => $f->name,
                 'status' => $f->status,
@@ -182,6 +190,18 @@ final class McpServerService
                     'uri' => 'ecf://forms',
                     'mimeType' => 'application/json',
                     'text' => (string) json_encode(['forms' => $forms], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT),
+                ]],
+            ]);
+        }
+
+        if ($uri === 'ecf://projects') {
+            $projects = (new ProjectService())->listWithStats(null);
+
+            return $this->jsonRpcResult($id, [
+                'contents' => [[
+                    'uri' => 'ecf://projects',
+                    'mimeType' => 'application/json',
+                    'text' => (string) json_encode(['projects' => $projects], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT),
                 ]],
             ]);
         }
@@ -218,6 +238,10 @@ final class McpServerService
 
         return match ($name) {
             'get_schema' => $this->toolSuccess((new ApiSchemaService())->schema($appUrl)),
+            'list_projects' => $this->toolListProjects(),
+            'create_project' => $this->toolCreateProject($args),
+            'update_project' => $this->toolUpdateProject($args),
+            'delete_project' => $this->toolDeleteProject($args),
             'list_forms' => $this->toolListForms($args, $appUrl),
             'get_form' => $this->toolGetForm($args, $appUrl),
             'create_form' => $this->toolCreateForm($args, $apiKey, $appUrl),
@@ -234,6 +258,81 @@ final class McpServerService
 
     // --- Implementazione tool --------------------------------------------
 
+    /** @return array<string, mixed> */
+    private function toolListProjects(): array
+    {
+        return $this->toolSuccess(['items' => (new ProjectService())->listWithStats(null)]);
+    }
+
+    /** @param array<string, mixed> $args */
+    private function toolCreateProject(array $args): array
+    {
+        $service = new ProjectService();
+        $errors = $service->validate($args, false);
+        if ($errors !== []) {
+            return $this->toolError('Errore di validazione.', ['errors' => $errors]);
+        }
+
+        $project = new Project($service->extractAttributes($args, false));
+        $project->save();
+
+        return $this->toolSuccess($service->serialize($project, [
+            'forms_count' => 0,
+            'active_forms_count' => 0,
+            'submissions_count' => 0,
+        ]));
+    }
+
+    /** @param array<string, mixed> $args */
+    private function toolUpdateProject(array $args): array
+    {
+        $id = isset($args['id']) && is_numeric($args['id']) ? (int) $args['id'] : 0;
+        $project = $id > 0 ? Project::find($id) : null;
+        if ($project === null) {
+            return $this->toolError("Progetto non trovato: '{$id}'.");
+        }
+
+        $patch = $args;
+        unset($patch['id']);
+
+        $service = new ProjectService();
+        $errors = $service->validate($patch, true);
+        if ($errors !== []) {
+            return $this->toolError('Errore di validazione.', ['errors' => $errors]);
+        }
+
+        $project->fill($service->extractAttributes($patch, true));
+        $project->save();
+
+        $forms = $project->forms()->withCount('submissions')->get(['id', 'status']);
+
+        return $this->toolSuccess($service->serialize($project, [
+            'forms_count' => $forms->count(),
+            'active_forms_count' => $forms->where('status', 'active')->count(),
+            'submissions_count' => (int) $forms->sum('submissions_count'),
+        ]));
+    }
+
+    /** @param array<string, mixed> $args */
+    private function toolDeleteProject(array $args): array
+    {
+        $id = isset($args['id']) && is_numeric($args['id']) ? (int) $args['id'] : 0;
+        $project = $id > 0 ? Project::find($id) : null;
+        if ($project === null) {
+            return $this->toolError("Progetto non trovato: '{$id}'.");
+        }
+
+        $name = $project->name;
+        $detached = (new ProjectService())->deleteAndDetachForms($project);
+
+        return $this->toolSuccess([
+            'deleted' => true,
+            'id' => $id,
+            'name' => $name,
+            'detached_forms' => $detached,
+        ]);
+    }
+
     /** @param array<string, mixed> $args */
     private function toolListForms(array $args, string $appUrl): array
     {
@@ -241,6 +340,9 @@ final class McpServerService
         $perPage = min(100, max(1, (int) ($args['per_page'] ?? 25)));
         $status = is_string($args['status'] ?? null) ? trim($args['status']) : '';
         $search = is_string($args['q'] ?? null) ? trim($args['q']) : '';
+        $projectFilter = array_key_exists('project_id', $args) && $args['project_id'] !== null
+            ? trim((string) $args['project_id'])
+            : '';
 
         if ($status !== '' && !in_array($status, FormDefinitionService::STATUSES, true)) {
             return $this->toolError('Stato non valido. Valori ammessi: ' . implode(', ', FormDefinitionService::STATUSES));
@@ -249,6 +351,11 @@ final class McpServerService
         $builder = Form::withCount('submissions')->orderByDesc('id');
         if ($status !== '') {
             $builder->where('status', $status);
+        }
+        if ($projectFilter === 'none') {
+            $builder->whereNull('project_id');
+        } elseif ($projectFilter !== '' && ctype_digit($projectFilter) && (int) $projectFilter > 0) {
+            $builder->where('project_id', (int) $projectFilter);
         }
         if ($search !== '') {
             $like = '%' . str_replace(['%', '_'], ['\\%', '\\_'], $search) . '%';
@@ -296,6 +403,13 @@ final class McpServerService
         $requestedStatus = is_string($args['status'] ?? null) ? $args['status'] : 'draft';
         if ($requestedStatus !== 'draft' && !$apiKey->hasScope('forms:publish')) {
             return $this->toolError("Permesso insufficiente: per creare un form con status '{$requestedStatus}' serve lo scope 'forms:publish' (oppure crea in 'draft').");
+        }
+
+        if (isset($args['project_id']) && is_numeric($args['project_id']) && (int) $args['project_id'] > 0) {
+            $project = Project::find((int) $args['project_id']);
+            if ($project !== null) {
+                $args = (new ProjectService())->applyDefaultsToNewFormPayload($args, $project);
+            }
         }
 
         $service = new FormDefinitionService();
@@ -431,6 +545,13 @@ final class McpServerService
     /** @param array<string, mixed> $args */
     private function toolPreviewForm(array $args): array
     {
+        if (isset($args['project_id']) && is_numeric($args['project_id']) && (int) $args['project_id'] > 0) {
+            $project = Project::find((int) $args['project_id']);
+            if ($project !== null) {
+                $args = (new ProjectService())->applyDefaultsToNewFormPayload($args, $project);
+            }
+        }
+
         $service = new FormDefinitionService();
         $errors = $service->validateStrict($args);
         if ($errors !== []) {
@@ -694,13 +815,67 @@ final class McpServerService
                 'annotations' => $readOnly,
             ],
             [
+                'name' => 'list_projects',
+                'scope' => 'forms:read',
+                'description' => 'Elenca i progetti/clienti configurati in ECF con i loro default (domini CORS e destinatari notifica) e il conteggio dei form.',
+                'inputSchema' => ['type' => 'object', 'properties' => (object) [], 'additionalProperties' => false],
+                'annotations' => $readOnly,
+            ],
+            [
+                'name' => 'create_project',
+                'scope' => 'forms:write',
+                'description' => 'Crea un nuovo progetto (cliente/sito) con eventuali default per domini CORS e destinatari email di notifica.',
+                'inputSchema' => [
+                    'type' => 'object',
+                    'required' => ['name'],
+                    'properties' => [
+                        'name' => ['type' => 'string', 'description' => 'Nome del progetto/cliente.'],
+                        'description' => ['type' => ['string', 'null'], 'description' => 'Note interne opzionali.'],
+                        'default_allowed_origins' => ['type' => ['array', 'null'], 'items' => ['type' => 'string'], 'description' => 'Origini CORS di default (es. ["https://www.cliente.it"]).'],
+                        'default_notify_recipients' => ['type' => ['array', 'null'], 'items' => ['type' => 'string'], 'description' => 'Destinatari email di default per le notifiche.'],
+                    ],
+                ],
+                'annotations' => $writeSafe,
+            ],
+            [
+                'name' => 'update_project',
+                'scope' => 'forms:write',
+                'description' => 'Modifica nome, descrizione o default di un progetto esistente.',
+                'inputSchema' => [
+                    'type' => 'object',
+                    'required' => ['id'],
+                    'properties' => [
+                        'id' => ['type' => 'integer', 'minimum' => 1, 'description' => 'ID del progetto.'],
+                        'name' => ['type' => 'string'],
+                        'description' => ['type' => ['string', 'null']],
+                        'default_allowed_origins' => ['type' => ['array', 'null'], 'items' => ['type' => 'string']],
+                        'default_notify_recipients' => ['type' => ['array', 'null'], 'items' => ['type' => 'string']],
+                    ],
+                ],
+                'annotations' => $writeSafe,
+            ],
+            [
+                'name' => 'delete_project',
+                'scope' => 'forms:delete',
+                'description' => 'Elimina un progetto senza eliminare i suoi form (i form collegati passano a "Senza progetto").',
+                'inputSchema' => [
+                    'type' => 'object',
+                    'required' => ['id'],
+                    'properties' => [
+                        'id' => ['type' => 'integer', 'minimum' => 1, 'description' => 'ID del progetto da eliminare.'],
+                    ],
+                ],
+                'annotations' => $destructive,
+            ],
+            [
                 'name' => 'list_forms',
                 'scope' => 'forms:read',
-                'description' => 'Elenca i form ECF con paginazione, conteggio submission e filtri per stato o ricerca testuale.',
+                'description' => 'Elenca i form ECF con paginazione, conteggio submission e filtri per stato, progetto o ricerca testuale.',
                 'inputSchema' => [
                     'type' => 'object',
                     'properties' => [
                         'status' => ['type' => 'string', 'enum' => FormDefinitionService::STATUSES, 'description' => 'Filtra per stato (draft, active, disabled).'],
+                        'project_id' => ['type' => ['integer', 'string'], 'description' => 'Filtra per ID progetto oppure "none" per i form senza progetto.'],
                         'q' => ['type' => 'string', 'description' => 'Ricerca su nome o descrizione.'],
                         'page' => ['type' => 'integer', 'minimum' => 1, 'default' => 1],
                         'per_page' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 100, 'default' => 25],
@@ -729,6 +904,7 @@ final class McpServerService
                     'type' => 'object',
                     'required' => ['name'],
                     'properties' => [
+                        'project_id' => ['type' => ['integer', 'null'], 'description' => 'ID progetto opzionale: precompila allowed_origins e notify_recipients dai default del progetto se non specificati.'],
                         'name' => ['type' => 'string', 'description' => 'Nome del form.'],
                         'description' => ['type' => ['string', 'null']],
                         'status' => ['type' => 'string', 'enum' => FormDefinitionService::STATUSES, 'default' => 'draft'],
@@ -765,6 +941,7 @@ final class McpServerService
                     'required' => ['identifier'],
                     'properties' => [
                         'identifier' => ['type' => 'string', 'description' => 'ID numerico oppure UUID pubblico del form.'],
+                        'project_id' => ['type' => ['integer', 'null'], 'description' => 'ID progetto (o null per rimuoverlo dal progetto).'],
                         'name' => ['type' => 'string'],
                         'description' => ['type' => ['string', 'null']],
                         'status' => ['type' => 'string', 'enum' => FormDefinitionService::STATUSES],

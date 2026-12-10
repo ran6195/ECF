@@ -540,6 +540,7 @@ final class ApiSchemaService
                         'type' => 'object',
                         'required' => ['name'],
                         'properties' => [
+                            'project_id' => ['type' => ['integer', 'null'], 'description' => 'ID del progetto a cui associare il form (precompila allowed_origins e notify_recipients dai default del progetto se omessi).'],
                             'name' => ['type' => 'string', 'maxLength' => 190],
                             'description' => ['type' => ['string', 'null']],
                             'status' => ['type' => 'string', 'enum' => FormDefinitionService::STATUSES, 'default' => 'draft'],
@@ -576,6 +577,7 @@ final class ApiSchemaService
                         'type' => 'object',
                         'description' => 'Stesse proprietà di FormCreateRequest, tutte opzionali. style.theme viene fuso con i token esistenti; fields sostituisce l\'elenco campi solo se presente.',
                         'properties' => [
+                            'project_id' => ['type' => ['integer', 'null'], 'description' => 'ID del progetto a cui associare il form (precompila allowed_origins e notify_recipients dai default del progetto se omessi).'],
                             'name' => ['type' => 'string', 'maxLength' => 190],
                             'description' => ['type' => ['string', 'null']],
                             'status' => ['type' => 'string', 'enum' => FormDefinitionService::STATUSES],

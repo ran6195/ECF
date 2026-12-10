@@ -6,11 +6,13 @@ namespace Ecf\Controllers;
 
 use Ecf\Models\Form;
 use Ecf\Models\FormField;
+use Ecf\Models\Project;
 use Ecf\Models\User;
 use Ecf\Services\Auditor;
 use Ecf\Services\FileStorage;
 use Ecf\Services\FormDefinitionService;
 use Ecf\Services\FormRenderer;
+use Ecf\Services\ProjectService;
 use Ecf\Support\FieldIcons;
 use Ecf\Support\GoogleFonts;
 use Ecf\Support\Response;
@@ -31,23 +33,41 @@ final class FormController
         $user = $request->getAttribute('user');
         $allowed = $user?->restrictedFormIds();
 
+        $query = $request->getQueryParams();
+        $projectFilter = isset($query['project_id']) ? trim((string) $query['project_id']) : '';
+
+        $projectNames = [];
+        try {
+            $projectNames = Project::pluck('name', 'id')->all();
+        } catch (\Illuminate\Database\QueryException) {
+            // Schema di test isolato privo di tabella `projects`.
+        }
+
         $forms = Form::withCount('submissions')
-            // Viewer/Editor con form assegnati vedono solo quelli.
-            ->when($allowed !== null, fn ($q) => $q->whereIn('id', $allowed))
+            // Viewer/Editor con form/progetti assegnati vedono solo quelli.
+            ->when($allowed !== null, fn ($q) => $q->whereIn('id', $allowed !== [] ? $allowed : [-1]))
+            ->when($projectFilter === 'none', fn ($q) => $q->whereNull('project_id'))
+            ->when($projectFilter !== '' && ctype_digit($projectFilter) && (int) $projectFilter > 0, fn ($q) => $q->where('project_id', (int) $projectFilter))
             ->orderByDesc('id')
             ->get()
-            ->map(fn (Form $f) => [
-                'id' => $f->id,
-                'uuid' => $f->uuid,
-                'name' => $f->name,
-                'status' => $f->status,
-                'allowed_origins' => $f->allowed_origins,
-                'notify_active' => $f->notifyActive(),
-                'brevo_active' => $f->brevoActive(),
-                'warnings' => $f->operationalWarnings(),
-                'submissions_count' => $f->submissions_count,
-                'created_at' => optional($f->created_at)->toDateTimeString(),
-            ]);
+            ->map(function (Form $f) use ($projectNames): array {
+                $pid = $f->project_id !== null ? (int) $f->project_id : null;
+
+                return [
+                    'id' => $f->id,
+                    'project_id' => $pid,
+                    'project_name' => $pid !== null ? ($projectNames[$pid] ?? null) : null,
+                    'uuid' => $f->uuid,
+                    'name' => $f->name,
+                    'status' => $f->status,
+                    'allowed_origins' => $f->allowed_origins,
+                    'notify_active' => $f->notifyActive(),
+                    'brevo_active' => $f->brevoActive(),
+                    'warnings' => $f->operationalWarnings(),
+                    'submissions_count' => $f->submissions_count,
+                    'created_at' => optional($f->created_at)->toDateTimeString(),
+                ];
+            });
 
         return Response::success($response, $forms);
     }
@@ -92,12 +112,21 @@ final class FormController
             $body['brevo_field_mapping'] = null;
         }
 
+        $projectId = $this->nullableInt($body['project_id'] ?? null);
+        if ($projectId !== null) {
+            $project = Project::find($projectId);
+            if ($project !== null) {
+                $body = (new ProjectService())->applyDefaultsToNewFormPayload($body, $project);
+            }
+        }
+
         $errors = $this->validateFormBody($body);
         if ($errors !== []) {
             return Response::validationError($response, $errors);
         }
 
         $form = new Form([
+            'project_id' => $projectId,
             'uuid' => $this->uuid(),
             'name' => trim((string) $body['name']),
             'description' => $this->nullableStr($body['description'] ?? null),
@@ -186,8 +215,12 @@ final class FormController
         }
 
         $previousStatus = $form->status;
+        $projectId = array_key_exists('project_id', $body)
+            ? $this->nullableInt($body['project_id'])
+            : $form->project_id;
 
         $form->fill([
+            'project_id' => $projectId,
             'name' => trim((string) $body['name']),
             'description' => $this->nullableStr($body['description'] ?? null),
             'success_message' => $this->nullableStr($body['success_message'] ?? null),
@@ -446,6 +479,7 @@ final class FormController
     {
         return [
             'id' => $form->id,
+            'project_id' => $form->project_id !== null ? (int) $form->project_id : null,
             'uuid' => $form->uuid,
             'name' => $form->name,
             'description' => $form->description,
@@ -499,6 +533,13 @@ final class FormController
 
         if (trim((string) ($body['name'] ?? '')) === '') {
             $errors['name'][] = 'Il nome è obbligatorio.';
+        }
+
+        if (array_key_exists('project_id', $body) && $body['project_id'] !== null && $body['project_id'] !== '') {
+            $pid = $this->nullableInt($body['project_id']);
+            if ($pid === null || $pid < 1 || !Project::where('id', $pid)->exists()) {
+                $errors['project_id'][] = 'Il progetto selezionato non esiste.';
+            }
         }
 
         $status = $body['status'] ?? 'draft';

@@ -67,6 +67,7 @@ final class SubmissionImportTest extends TestCase
         });
         $schema->create('forms', function (Blueprint $t) {
             $t->id();
+            $t->unsignedBigInteger('project_id')->nullable();
             $t->string('uuid', 36)->unique();
             $t->string('name', 190);
             $t->boolean('notify_enabled')->default(false);

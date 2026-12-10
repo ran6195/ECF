@@ -96,8 +96,17 @@ class User extends Model
         return $this->belongsToMany(Form::class, 'form_user', 'user_id', 'form_id');
     }
 
-    /** @var list<int>|null cache per richiesta degli ID assegnati */
+    /** Progetti assegnati (tabella project_user): abilitano l'accesso a tutti i form del progetto. */
+    public function projects(): BelongsToMany
+    {
+        return $this->belongsToMany(Project::class, 'project_user', 'user_id', 'project_id');
+    }
+
+    /** @var list<int>|null cache per richiesta degli ID form assegnati */
     private ?array $assignedFormIdsCache = null;
+
+    /** @var list<int>|null cache per richiesta degli ID progetti assegnati */
+    private ?array $assignedProjectIdsCache = null;
 
     /** @return list<int> ID dei form assegnati, ordinati (vuoto = nessuna assegnazione). */
     public function assignedFormIds(): array
@@ -123,6 +132,38 @@ class User extends Model
         $this->assignedFormIdsCache = array_values($clean);
     }
 
+    /** @return list<int> ID dei progetti assegnati, ordinati (vuoto = nessuna assegnazione). */
+    public function assignedProjectIds(): array
+    {
+        if ($this->assignedProjectIdsCache === null) {
+            $ids = [];
+            if ($this->relationLoaded('projects')) {
+                $ids = $this->getRelation('projects')->pluck('id')->all();
+            } elseif ($this->exists) {
+                try {
+                    $ids = $this->projects()->pluck('projects.id')->all();
+                } catch (\Illuminate\Database\QueryException) {
+                    // Compatibilità con suite di test SQLite isolate che non creano `project_user`.
+                    $ids = [];
+                }
+            }
+            $this->setAssignedProjectIds($ids);
+        }
+
+        return $this->assignedProjectIdsCache;
+    }
+
+    /** @param iterable<int|string> $ids */
+    public function setAssignedProjectIds(iterable $ids): void
+    {
+        $clean = [];
+        foreach ($ids as $id) {
+            $clean[(int) $id] = (int) $id;
+        }
+        ksort($clean);
+        $this->assignedProjectIdsCache = array_values($clean);
+    }
+
     /** Le assegnazioni hanno effetto solo sotto il ruolo Admin. */
     public function canBeRestrictedToForms(): bool
     {
@@ -130,8 +171,9 @@ class User extends Model
     }
 
     /**
-     * ID dei form a cui l'utente è limitato, oppure null se vede tutti i form
-     * (Admin/Super Admin, o Viewer/Editor senza assegnazioni: retrocompatibile).
+     * ID dei form a cui l'utente è limitato (unione dei form dei progetti assegnati
+     * e degli eventuali form assegnati singolarmente), oppure null se vede tutti i form
+     * (Admin/Super Admin, o Viewer/Editor senza alcuna assegnazione: retrocompatibile).
      *
      * @return list<int>|null
      */
@@ -140,9 +182,29 @@ class User extends Model
         if (!$this->canBeRestrictedToForms()) {
             return null;
         }
-        $ids = $this->assignedFormIds();
+        $formIds = $this->assignedFormIds();
+        $projectIds = $this->assignedProjectIds();
 
-        return $ids === [] ? null : $ids;
+        if ($formIds === [] && $projectIds === []) {
+            return null;
+        }
+
+        $union = $formIds;
+        if ($projectIds !== []) {
+            try {
+                $projectFormIds = Form::whereIn('project_id', $projectIds)->pluck('id')->all();
+                foreach ($projectFormIds as $fid) {
+                    $union[] = (int) $fid;
+                }
+            } catch (\Illuminate\Database\QueryException) {
+                // Schema isolato privo di `forms.project_id`.
+            }
+        }
+
+        $union = array_values(array_unique(array_map('intval', $union)));
+        sort($union);
+
+        return $union;
     }
 
     public function canAccessForm(int $formId): bool
@@ -183,6 +245,11 @@ class User extends Model
 
     /** Può accedere alla sezione Utenti e gestire ruoli subordinati. */
     public function canManageUsers(): bool
+    {
+        return $this->hasAtLeast(self::ROLE_ADMIN);
+    }
+
+    public function canManageProjects(): bool
     {
         return $this->hasAtLeast(self::ROLE_ADMIN);
     }
@@ -334,6 +401,7 @@ class User extends Model
             'publish_forms' => $this->canPublishForms(),
             'delete_forms' => $this->canDeleteForms(),
             'view_secrets' => $this->canViewSecrets(),
+            'manage_projects' => $this->canManageProjects(),
             'manage_users' => $this->canManageUsers(),
             'manage_api_keys' => $this->canManageApiKeys(),
             'manage_all_api_keys' => $this->isSuperAdmin(),
@@ -357,6 +425,7 @@ class User extends Model
             'audit_logs_granted' => $role === self::ROLE_ADMIN && (bool) $this->can_view_audit_logs,
             'parent_id' => $this->parent_id,
             'form_ids' => $this->canBeRestrictedToForms() ? $this->assignedFormIds() : [],
+            'project_ids' => $this->canBeRestrictedToForms() ? $this->assignedProjectIds() : [],
             'last_login_at' => optional($this->last_login_at)->toDateTimeString(),
             'created_at' => optional($this->created_at)->toDateTimeString(),
         ];

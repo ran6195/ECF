@@ -42,7 +42,7 @@ $q = static fn (string $s): string => "'" . str_replace("'", "''", $s) . "'";
 
 $dropBlock = $fresh
     ? "\n-- Modalità --fresh: elimina eventuali tabelle esistenti prima di ricrearle.\n"
-        . "DROP TABLE IF EXISTS `audit_logs`, `password_tokens`, `api_idempotency_keys`, `api_keys`, `brevo_attributes`, `form_user`, `submission_files`, `submissions`, `form_fields`, `forms`, `users`;\n"
+        . "DROP TABLE IF EXISTS `audit_logs`, `password_tokens`, `api_idempotency_keys`, `api_keys`, `brevo_attributes`, `project_user`, `form_user`, `submission_files`, `submissions`, `form_fields`, `forms`, `projects`, `users`;\n"
     : '';
 
 $sql = <<<SQL
@@ -86,9 +86,22 @@ CREATE TABLE IF NOT EXISTS `password_tokens` (
   CONSTRAINT `password_tokens_user_id_foreign` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- --- projects ---
+CREATE TABLE IF NOT EXISTS `projects` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `name` VARCHAR(190) NOT NULL,
+  `description` TEXT NULL,
+  `default_allowed_origins` JSON NULL,
+  `default_notify_recipients` JSON NULL,
+  `created_at` TIMESTAMP NULL DEFAULT NULL,
+  `updated_at` TIMESTAMP NULL DEFAULT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- --- forms ---
 CREATE TABLE IF NOT EXISTS `forms` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `project_id` BIGINT UNSIGNED NULL DEFAULT NULL,
   `uuid` CHAR(36) NOT NULL,
   `name` VARCHAR(190) NOT NULL,
   `description` TEXT NULL,
@@ -122,7 +135,9 @@ CREATE TABLE IF NOT EXISTS `forms` (
   `created_at` TIMESTAMP NULL DEFAULT NULL,
   `updated_at` TIMESTAMP NULL DEFAULT NULL,
   PRIMARY KEY (`id`),
-  UNIQUE KEY `forms_uuid_unique` (`uuid`)
+  UNIQUE KEY `forms_uuid_unique` (`uuid`),
+  KEY `forms_project_id_index` (`project_id`),
+  CONSTRAINT `forms_project_id_foreign` FOREIGN KEY (`project_id`) REFERENCES `projects` (`id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- --- form_fields ---
@@ -198,6 +213,17 @@ CREATE TABLE IF NOT EXISTS `form_user` (
   KEY `form_user_form_id_index` (`form_id`),
   CONSTRAINT `form_user_user_id_foreign` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE,
   CONSTRAINT `form_user_form_id_foreign` FOREIGN KEY (`form_id`) REFERENCES `forms` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- --- project_user (progetti assegnati a Viewer/Editor) ---
+CREATE TABLE IF NOT EXISTS `project_user` (
+  `user_id` BIGINT UNSIGNED NOT NULL,
+  `project_id` BIGINT UNSIGNED NOT NULL,
+  `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`user_id`,`project_id`),
+  KEY `project_user_project_id_index` (`project_id`),
+  CONSTRAINT `project_user_user_id_foreign` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `project_user_project_id_foreign` FOREIGN KEY (`project_id`) REFERENCES `projects` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- --- brevo_attributes ---

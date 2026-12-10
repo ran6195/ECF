@@ -13,6 +13,7 @@ use Ecf\Controllers\FileController;
 use Ecf\Controllers\FormController;
 use Ecf\Controllers\MailController;
 use Ecf\Controllers\McpController;
+use Ecf\Controllers\ProjectController;
 use Ecf\Controllers\SubmissionController;
 use Ecf\Controllers\UserController;
 use Ecf\Middleware\AdminCorsMiddleware;
@@ -78,6 +79,15 @@ return (static function () {
         $group->get('/me', [AuthController::class, 'me'])->add(new AuthMiddleware());
         $group->post('/change-password', [AuthController::class, 'changePassword'])->add(new AuthMiddleware());
     })->add(new AdminCorsMiddleware());
+
+    // --- Rotte admin progetti (lettura filtrata per tutti; gestione solo admin e super_admin) ---
+    $app->group('/api/projects', function ($group) {
+        $group->get('', [ProjectController::class, 'index']);
+        $group->get('/{id:[0-9]+}', [ProjectController::class, 'show']);
+        $group->post('', [ProjectController::class, 'store'])->add(new AuthMiddleware('manage_projects'));
+        $group->put('/{id:[0-9]+}', [ProjectController::class, 'update'])->add(new AuthMiddleware('manage_projects'));
+        $group->delete('/{id:[0-9]+}', [ProjectController::class, 'destroy'])->add(new AuthMiddleware('manage_projects'));
+    })->add(new AuthMiddleware())->add(new AdminCorsMiddleware());
 
     // --- Rotte admin form (JWT live + capability RBAC per rotta) ---
     $app->group('/api/forms', function ($group) {
@@ -145,6 +155,18 @@ return (static function () {
         // Discovery pubblica dello schema e della specifica OpenAPI 3.1.
         $group->get('/schema', [ApiV1Controller::class, 'schema']);
         $group->get('/openapi.json', [ApiV1Controller::class, 'openApi']);
+
+        // Progetti CRUD (riusa gli scope forms:read / forms:write / forms:delete).
+        $group->get('/projects', [ApiV1Controller::class, 'listProjects'])
+            ->add(new ApiKeyMiddleware('forms:read'));
+        $group->post('/projects', [ApiV1Controller::class, 'createProject'])
+            ->add(new ApiKeyMiddleware('forms:write'));
+        $group->get('/projects/{id:[0-9]+}', [ApiV1Controller::class, 'getProject'])
+            ->add(new ApiKeyMiddleware('forms:read'));
+        $group->patch('/projects/{id:[0-9]+}', [ApiV1Controller::class, 'patchProject'])
+            ->add(new ApiKeyMiddleware('forms:write'));
+        $group->delete('/projects/{id:[0-9]+}', [ApiV1Controller::class, 'deleteProject'])
+            ->add(new ApiKeyMiddleware('forms:delete'));
 
         // Form CRUD + dry-run preview + duplicazione + lettura submission.
         $group->get('/forms', [ApiV1Controller::class, 'listForms'])

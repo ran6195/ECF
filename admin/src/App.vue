@@ -112,6 +112,19 @@ function doLogout() {
           <span v-if="!collapsed">Form</span>
         </router-link>
         <router-link
+          v-if="can('manage_projects')"
+          :to="{ name: 'projects' }"
+          active-class=""
+          exact-active-class=""
+          :aria-current="route.name === 'projects' ? 'page' : undefined"
+          :title="collapsed ? 'Progetti' : undefined"
+        >
+          <svg class="ed-icon" viewBox="0 0 24 24">
+            <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
+          </svg>
+          <span v-if="!collapsed">Progetti</span>
+        </router-link>
+        <router-link
           v-if="can('create_forms')"
           :to="{ name: 'form-new' }"
           active-class=""

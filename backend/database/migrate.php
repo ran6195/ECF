@@ -30,7 +30,7 @@ $fresh = in_array('--fresh', $argv ?? [], true);
 if ($fresh) {
     echo "Modalità --fresh: elimino le tabelle esistenti...\n";
     $schema->disableForeignKeyConstraints();
-    foreach (['audit_logs', 'password_tokens', 'api_idempotency_keys', 'api_keys', 'brevo_attributes', 'submission_files', 'submissions', 'form_fields', 'forms', 'users'] as $table) {
+    foreach (['audit_logs', 'password_tokens', 'api_idempotency_keys', 'api_keys', 'brevo_attributes', 'project_user', 'form_user', 'submission_files', 'submissions', 'form_fields', 'forms', 'projects', 'users'] as $table) {
         $schema->dropIfExists($table);
     }
     $schema->enableForeignKeyConstraints();
@@ -98,10 +98,26 @@ if (!$schema->hasTable('password_tokens')) {
     echo "Creata tabella: password_tokens\n";
 }
 
+// --- projects ---
+// Contenitori per raggruppare i form per cliente/sito con default opzionali
+// (domini CORS e destinatari notifica) e assegnazione permessi a Viewer/Editor.
+if (!$schema->hasTable('projects')) {
+    $schema->create('projects', function (Blueprint $t) {
+        $t->bigIncrements('id');
+        $t->string('name', 190);
+        $t->text('description')->nullable();
+        $t->json('default_allowed_origins')->nullable();
+        $t->json('default_notify_recipients')->nullable();
+        $t->timestamps();
+    });
+    echo "Creata tabella: projects\n";
+}
+
 // --- forms ---
 if (!$schema->hasTable('forms')) {
     $schema->create('forms', function (Blueprint $t) {
         $t->bigIncrements('id');
+        $t->unsignedBigInteger('project_id')->nullable();
         $t->char('uuid', 36)->unique();
         $t->string('name', 190);
         $t->text('description')->nullable();
@@ -133,8 +149,21 @@ if (!$schema->hasTable('forms')) {
         $t->unsignedSmallInteger('file_retention_months')->nullable();
         $t->enum('status', ['draft', 'active', 'disabled'])->default('draft');
         $t->timestamps();
+
+        $t->index('project_id', 'forms_project_id_index');
+        $t->foreign('project_id')->references('id')->on('projects')->onDelete('set null');
     });
     echo "Creata tabella: forms\n";
+}
+
+// --- forms.project_id (per installazioni preesistenti) ---
+if ($schema->hasTable('forms') && !$schema->hasColumn('forms', 'project_id')) {
+    $schema->table('forms', function (Blueprint $t) {
+        $t->unsignedBigInteger('project_id')->nullable()->after('id');
+        $t->index('project_id', 'forms_project_id_index');
+        $t->foreign('project_id')->references('id')->on('projects')->onDelete('set null');
+    });
+    echo "Aggiunta colonna: forms.project_id\n";
 }
 
 // --- forms.style (per installazioni preesistenti) ---
@@ -374,6 +403,23 @@ if (!$schema->hasTable('form_user')) {
         $t->foreign('form_id')->references('id')->on('forms')->onDelete('cascade');
     });
     echo "Creata tabella: form_user\n";
+}
+
+// --- project_user ---
+// Progetti assegnati a Viewer/Editor: consente di abilitare un utente su tutti
+// i form (attuali e futuri) di un progetto, combinato in unione con form_user.
+if (!$schema->hasTable('project_user')) {
+    $schema->create('project_user', function (Blueprint $t) {
+        $t->unsignedBigInteger('user_id');
+        $t->unsignedBigInteger('project_id');
+        $t->timestamp('created_at')->useCurrent();
+
+        $t->primary(['user_id', 'project_id']);
+        $t->index('project_id');
+        $t->foreign('user_id')->references('id')->on('users')->onDelete('cascade');
+        $t->foreign('project_id')->references('id')->on('projects')->onDelete('cascade');
+    });
+    echo "Creata tabella: project_user\n";
 }
 
 // --- brevo_attributes ---

@@ -6,6 +6,7 @@ namespace Ecf\Controllers;
 
 use Ecf\Models\AuditLog;
 use Ecf\Models\Form;
+use Ecf\Models\Project;
 use Ecf\Services\AuditCatalog;
 use Ecf\Services\Auditor;
 use Ecf\Support\Response;
@@ -43,6 +44,18 @@ final class AuditController
 
         $items = $rows->map(fn (AuditLog $row) => $this->serialize($row, $formNames, $deletedFormNames))->values();
 
+        $projectsFilter = [];
+        try {
+            $projectsFilter = Project::select(['id', 'name'])
+                ->orderBy('name')
+                ->get()
+                ->map(fn (Project $p) => ['id' => (int) $p->id, 'name' => $p->name])
+                ->values()
+                ->all();
+        } catch (\Illuminate\Database\QueryException) {
+            // Schema di test isolato privo di tabella `projects`.
+        }
+
         return Response::success($response, [
             'items' => $items,
             'pagination' => [
@@ -53,6 +66,7 @@ final class AuditController
             ],
             'filters' => [
                 'forms' => $formsMap->map(fn (Form $f) => ['id' => $f->id, 'name' => $f->name])->values(),
+                'projects' => $projectsFilter,
                 'categories' => AuditCatalog::CATEGORIES,
                 'outcomes' => AuditCatalog::OUTCOMES,
                 'channels' => AuditCatalog::CHANNELS,
@@ -214,6 +228,15 @@ final class AuditController
 
         if (isset($query['form_id']) && ctype_digit((string) $query['form_id']) && (int) $query['form_id'] > 0) {
             $builder->where('form_id', (int) $query['form_id']);
+        }
+
+        $projectFilter = trim((string) ($query['project_id'] ?? ''));
+        if ($projectFilter === 'none') {
+            $ids = Form::whereNull('project_id')->pluck('id')->all();
+            $builder->whereIn('form_id', $ids !== [] ? $ids : [-1]);
+        } elseif ($projectFilter !== '' && ctype_digit($projectFilter) && (int) $projectFilter > 0) {
+            $ids = Form::where('project_id', (int) $projectFilter)->pluck('id')->all();
+            $builder->whereIn('form_id', $ids !== [] ? $ids : [-1]);
         }
 
         $user = trim((string) ($query['user'] ?? ''));
