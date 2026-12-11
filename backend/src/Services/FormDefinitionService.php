@@ -88,11 +88,18 @@ final class FormDefinitionService
         'brevo_field_mapping',
         'notify_enabled',
         'notify_recipients',
+        'notify_cc',
+        'notify_bcc',
+        'notify_from_name',
+        'notify_from_email',
         'notify_subject',
         'notify_reply_to_field',
         'notify_body',
         'autoresponder_enabled',
         'autoresponder_email_field',
+        'autoresponder_from_name',
+        'autoresponder_from_email',
+        'autoresponder_reply_to',
         'autoresponder_subject',
         'autoresponder_body',
         'spam_alert_enabled',
@@ -229,6 +236,48 @@ final class FormDefinitionService
         if (!empty($body['notify_reply_to_field'])) {
             if ($this->normalizeEmailFieldKey($body['notify_reply_to_field'], $incomingFields) === null) {
                 $errors['notify_reply_to_field'][] = 'notify_reply_to_field deve corrispondere alla key di un campo di tipo email presente in fields.';
+            }
+        }
+
+        foreach (['notify_cc', 'notify_bcc'] as $listField) {
+            if (array_key_exists($listField, $body) && $body[$listField] !== null) {
+                if (!is_array($body[$listField])) {
+                    $errors[$listField][] = "{$listField} deve essere un array di indirizzi email.";
+                } else {
+                    $invalid = [];
+                    foreach ($body[$listField] as $r) {
+                        $addr = trim((string) $r);
+                        if ($addr !== '' && filter_var($addr, FILTER_VALIDATE_EMAIL) === false) {
+                            $invalid[] = $addr;
+                        }
+                    }
+                    if ($invalid !== []) {
+                        $errors[$listField][] = 'Indirizzi email non validi: ' . implode(', ', $invalid);
+                    }
+                }
+            }
+        }
+
+        foreach (['notify_from_name', 'autoresponder_from_name'] as $nameField) {
+            if (array_key_exists($nameField, $body) && $body[$nameField] !== null) {
+                if (!is_string($body[$nameField])) {
+                    $errors[$nameField][] = "{$nameField} deve essere una stringa o null.";
+                } elseif (mb_strlen(trim($body[$nameField])) > 190) {
+                    $errors[$nameField][] = "{$nameField} non può superare i 190 caratteri.";
+                }
+            }
+        }
+
+        foreach (['notify_from_email', 'autoresponder_from_email', 'autoresponder_reply_to'] as $emailField) {
+            if (array_key_exists($emailField, $body) && $body[$emailField] !== null) {
+                if (!is_string($body[$emailField])) {
+                    $errors[$emailField][] = "{$emailField} deve essere un indirizzo email valido o null.";
+                } else {
+                    $val = trim($body[$emailField]);
+                    if ($val !== '' && (mb_strlen($val) > 190 || filter_var($val, FILTER_VALIDATE_EMAIL) === false)) {
+                        $errors[$emailField][] = "Indirizzo email non valido: '{$val}'.";
+                    }
+                }
             }
         }
 
@@ -371,11 +420,18 @@ final class FormDefinitionService
             'brevo_field_mapping' => $existing->brevo_field_mapping,
             'notify_enabled' => $existing->notify_enabled,
             'notify_recipients' => $existing->notify_recipients,
+            'notify_cc' => $existing->notify_cc,
+            'notify_bcc' => $existing->notify_bcc,
+            'notify_from_name' => $existing->notify_from_name,
+            'notify_from_email' => $existing->notify_from_email,
             'notify_subject' => $existing->notify_subject,
             'notify_reply_to_field' => $existing->notify_reply_to_field,
             'notify_body' => $existing->notify_body,
             'autoresponder_enabled' => $existing->autoresponder_enabled,
             'autoresponder_email_field' => $existing->autoresponder_email_field,
+            'autoresponder_from_name' => $existing->autoresponder_from_name,
+            'autoresponder_from_email' => $existing->autoresponder_from_email,
+            'autoresponder_reply_to' => $existing->autoresponder_reply_to,
             'autoresponder_subject' => $existing->autoresponder_subject,
             'autoresponder_body' => $existing->autoresponder_body,
             'spam_alert_enabled' => $existing->spam_alert_enabled === null ? Form::SPAM_ALERT_DEFAULT_ENABLED : (bool) $existing->spam_alert_enabled,
@@ -468,11 +524,18 @@ final class FormDefinitionService
             'brevo_field_mapping' => $this->normalizeBrevoMapping($body['brevo_field_mapping'] ?? null, $incomingFields),
             'notify_enabled' => !empty($body['notify_enabled']),
             'notify_recipients' => $this->normalizeEmailList($body['notify_recipients'] ?? null),
+            'notify_cc' => $this->normalizeEmailList($body['notify_cc'] ?? null),
+            'notify_bcc' => $this->normalizeEmailList($body['notify_bcc'] ?? null),
+            'notify_from_name' => $this->normalizeHeaderName($body['notify_from_name'] ?? null),
+            'notify_from_email' => $this->normalizeSingleEmail($body['notify_from_email'] ?? null),
             'notify_subject' => $this->nullableStr($body['notify_subject'] ?? null),
             'notify_reply_to_field' => $this->normalizeEmailFieldKey($body['notify_reply_to_field'] ?? null, $incomingFields),
             'notify_body' => $this->nullableStr($body['notify_body'] ?? null),
             'autoresponder_enabled' => !empty($body['autoresponder_enabled']),
             'autoresponder_email_field' => $this->normalizeEmailFieldKey($body['autoresponder_email_field'] ?? null, $incomingFields),
+            'autoresponder_from_name' => $this->normalizeHeaderName($body['autoresponder_from_name'] ?? null),
+            'autoresponder_from_email' => $this->normalizeSingleEmail($body['autoresponder_from_email'] ?? null),
+            'autoresponder_reply_to' => $this->normalizeSingleEmail($body['autoresponder_reply_to'] ?? null),
             'autoresponder_subject' => $this->nullableStr($body['autoresponder_subject'] ?? null),
             'autoresponder_body' => $this->nullableStr($body['autoresponder_body'] ?? null),
             'spam_alert_enabled' => array_key_exists('spam_alert_enabled', $body) ? !empty($body['spam_alert_enabled']) : Form::SPAM_ALERT_DEFAULT_ENABLED,
@@ -636,11 +699,18 @@ final class FormDefinitionService
             'brevo_field_mapping' => $form->brevo_field_mapping,
             'notify_enabled' => (bool) $form->notify_enabled,
             'notify_recipients' => $form->notify_recipients,
+            'notify_cc' => $form->notify_cc,
+            'notify_bcc' => $form->notify_bcc,
+            'notify_from_name' => $form->notify_from_name,
+            'notify_from_email' => $form->notify_from_email,
             'notify_subject' => $form->notify_subject,
             'notify_reply_to_field' => $form->notify_reply_to_field,
             'notify_body' => $form->notify_body,
             'autoresponder_enabled' => (bool) $form->autoresponder_enabled,
             'autoresponder_email_field' => $form->autoresponder_email_field,
+            'autoresponder_from_name' => $form->autoresponder_from_name,
+            'autoresponder_from_email' => $form->autoresponder_from_email,
+            'autoresponder_reply_to' => $form->autoresponder_reply_to,
             'autoresponder_subject' => $form->autoresponder_subject,
             'autoresponder_body' => $form->autoresponder_body,
             'spam_alert_enabled' => $form->spam_alert_enabled === null ? Form::SPAM_ALERT_DEFAULT_ENABLED : (bool) $form->spam_alert_enabled,
@@ -1182,6 +1252,28 @@ final class FormDefinitionService
         $value = is_string($value) ? trim($value) : null;
 
         return $value === '' ? null : $value;
+    }
+
+    private function normalizeSingleEmail(mixed $value): ?string
+    {
+        if (!is_string($value)) {
+            return null;
+        }
+        $email = strtolower(trim((string) preg_replace('/[\r\n]+/', '', $value)));
+
+        return ($email !== '' && mb_strlen($email) <= 190 && filter_var($email, FILTER_VALIDATE_EMAIL) !== false)
+            ? $email
+            : null;
+    }
+
+    private function normalizeHeaderName(mixed $value): ?string
+    {
+        if (!is_string($value)) {
+            return null;
+        }
+        $clean = trim((string) preg_replace('/[\r\n]+/', ' ', $value));
+
+        return $clean !== '' ? mb_substr($clean, 0, 190) : null;
     }
 
     private function nullableInt(mixed $value): ?int

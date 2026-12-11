@@ -8,6 +8,7 @@ const state = reactive({
   loaded: false,
   configured: true,
   from_address: null,
+  from_name: null,
 })
 
 let inflight = null
@@ -22,6 +23,7 @@ export function useMailStatus() {
       .then((res) => {
         state.configured = !!res.data?.configured
         state.from_address = res.data?.from_address || null
+        state.from_name = res.data?.from_name || null
         state.loaded = true
         return state
       })
@@ -43,5 +45,6 @@ export function resetMailStatus() {
   state.loaded = false
   state.configured = true
   state.from_address = null
+  state.from_name = null
   inflight = null
 }

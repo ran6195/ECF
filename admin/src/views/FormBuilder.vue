@@ -42,11 +42,18 @@ const form = reactive({
   brevo_field_mapping: {},
   notify_enabled: false,
   notify_recipients: [],
+  notify_cc: [],
+  notify_bcc: [],
+  notify_from_name: '',
+  notify_from_email: '',
   notify_subject: '',
   notify_reply_to_field: '',
   notify_body: '',
   autoresponder_enabled: false,
   autoresponder_email_field: '',
+  autoresponder_from_name: '',
+  autoresponder_from_email: '',
+  autoresponder_reply_to: '',
   autoresponder_subject: '',
   autoresponder_body: '',
   spam_alert_enabled: true,
@@ -189,8 +196,10 @@ const statusLabel = computed(() => ({
   disabled: 'Disabilitato',
 }[form.status] || form.status))
 
-// Destinatari notifica e avvisi spam gestiti come testo (un indirizzo per riga).
+// Destinatari notifica (To/CC/BCC) e avvisi spam gestiti come testo (un indirizzo per riga).
 const notifyRecipientsText = ref('')
+const notifyCcText = ref('')
+const notifyBccText = ref('')
 const spamAlertRecipientsText = ref('')
 
 // Stato SMTP globale (cachato in sessione) + invio email di test.
@@ -243,7 +252,14 @@ const selectedProjectHasDefaults = computed(() => {
   if (!p) return false
   return (
     (Array.isArray(p.default_allowed_origins) && p.default_allowed_origins.length > 0) ||
-    (Array.isArray(p.default_notify_recipients) && p.default_notify_recipients.length > 0)
+    (Array.isArray(p.default_notify_recipients) && p.default_notify_recipients.length > 0) ||
+    (Array.isArray(p.default_notify_cc) && p.default_notify_cc.length > 0) ||
+    (Array.isArray(p.default_notify_bcc) && p.default_notify_bcc.length > 0) ||
+    !!p.default_notify_from_name ||
+    !!p.default_notify_from_email ||
+    !!p.default_autoresponder_from_name ||
+    !!p.default_autoresponder_from_email ||
+    !!p.default_autoresponder_reply_to
   )
 })
 
@@ -262,6 +278,30 @@ function applyProjectDefaults(project, { onlyEmpty = false, silent = false } = {
       form.notify_enabled = true
     }
     applied++
+  }
+  const cc = Array.isArray(project.default_notify_cc) ? project.default_notify_cc : []
+  if (cc.length && (!onlyEmpty || !notifyCcText.value.trim())) {
+    notifyCcText.value = cc.join('\n')
+    applied++
+  }
+  const bcc = Array.isArray(project.default_notify_bcc) ? project.default_notify_bcc : []
+  if (bcc.length && (!onlyEmpty || !notifyBccText.value.trim())) {
+    notifyBccText.value = bcc.join('\n')
+    applied++
+  }
+  const scalarDefaults = [
+    ['default_notify_from_name', 'notify_from_name'],
+    ['default_notify_from_email', 'notify_from_email'],
+    ['default_autoresponder_from_name', 'autoresponder_from_name'],
+    ['default_autoresponder_from_email', 'autoresponder_from_email'],
+    ['default_autoresponder_reply_to', 'autoresponder_reply_to'],
+  ]
+  for (const [projKey, formKey] of scalarDefaults) {
+    const val = typeof project[projKey] === 'string' ? project[projKey].trim() : ''
+    if (val && (!onlyEmpty || !String(form[formKey] || '').trim())) {
+      form[formKey] = val
+      applied++
+    }
   }
   if (!silent && applied > 0) {
     toast.info(`Default del progetto "${project.name}" applicati (ricorda di salvare il form).`)
@@ -382,9 +422,14 @@ async function load() {
     const res = await api.get(`/api/forms/${route.params.id}`)
     const { style, fields, ...rest } = res.data
     Object.assign(form, rest, {
+      notify_from_name: rest.notify_from_name || '',
+      notify_from_email: rest.notify_from_email || '',
       notify_reply_to_field: rest.notify_reply_to_field || '',
       notify_body: rest.notify_body || '',
       autoresponder_email_field: rest.autoresponder_email_field || '',
+      autoresponder_from_name: rest.autoresponder_from_name || '',
+      autoresponder_from_email: rest.autoresponder_from_email || '',
+      autoresponder_reply_to: rest.autoresponder_reply_to || '',
       spam_alert_enabled: rest.spam_alert_enabled ?? true,
       spam_alert_threshold: rest.spam_alert_threshold ?? 5,
       spam_alert_window_minutes: rest.spam_alert_window_minutes ?? 60,
@@ -394,6 +439,8 @@ async function load() {
     hydrateFields(fields, false)
     originsText.value = Array.isArray(res.data.allowed_origins) ? res.data.allowed_origins.join('\n') : ''
     notifyRecipientsText.value = Array.isArray(res.data.notify_recipients) ? res.data.notify_recipients.join('\n') : ''
+    notifyCcText.value = Array.isArray(res.data.notify_cc) ? res.data.notify_cc.join('\n') : ''
+    notifyBccText.value = Array.isArray(res.data.notify_bcc) ? res.data.notify_bcc.join('\n') : ''
     spamAlertRecipientsText.value = Array.isArray(res.data.spam_alert_recipients) ? res.data.spam_alert_recipients.join('\n') : ''
   } catch (e) {
     toast.error(e.message || 'Errore nel caricamento del form.')
@@ -409,6 +456,16 @@ function buildPayload() {
     .filter(Boolean)
 
   const notifyRecipients = notifyRecipientsText.value
+    .split('\n')
+    .map((r) => r.trim())
+    .filter(Boolean)
+
+  const notifyCc = notifyCcText.value
+    .split('\n')
+    .map((r) => r.trim())
+    .filter(Boolean)
+
+  const notifyBcc = notifyBccText.value
     .split('\n')
     .map((r) => r.trim())
     .filter(Boolean)
@@ -436,11 +493,18 @@ function buildPayload() {
     brevo_field_mapping: form.brevo_field_mapping && Object.keys(form.brevo_field_mapping).length ? form.brevo_field_mapping : null,
     notify_enabled: !!form.notify_enabled,
     notify_recipients: notifyRecipients.length ? notifyRecipients : null,
+    notify_cc: notifyCc.length ? notifyCc : null,
+    notify_bcc: notifyBcc.length ? notifyBcc : null,
+    notify_from_name: form.notify_from_name || null,
+    notify_from_email: form.notify_from_email || null,
     notify_subject: form.notify_subject || null,
     notify_reply_to_field: form.notify_reply_to_field || null,
     notify_body: form.notify_body || null,
     autoresponder_enabled: !!form.autoresponder_enabled,
     autoresponder_email_field: form.autoresponder_email_field || null,
+    autoresponder_from_name: form.autoresponder_from_name || null,
+    autoresponder_from_email: form.autoresponder_from_email || null,
+    autoresponder_reply_to: form.autoresponder_reply_to || null,
     autoresponder_subject: form.autoresponder_subject || null,
     autoresponder_body: form.autoresponder_body || null,
     spam_alert_enabled: !!form.spam_alert_enabled,
@@ -477,9 +541,14 @@ async function save() {
 
     const { style, fields, ...rest } = res.data
     Object.assign(form, rest, {
+      notify_from_name: rest.notify_from_name || '',
+      notify_from_email: rest.notify_from_email || '',
       notify_reply_to_field: rest.notify_reply_to_field || '',
       notify_body: rest.notify_body || '',
       autoresponder_email_field: rest.autoresponder_email_field || '',
+      autoresponder_from_name: rest.autoresponder_from_name || '',
+      autoresponder_from_email: rest.autoresponder_from_email || '',
+      autoresponder_reply_to: rest.autoresponder_reply_to || '',
       spam_alert_enabled: rest.spam_alert_enabled ?? true,
       spam_alert_threshold: rest.spam_alert_threshold ?? 5,
       spam_alert_window_minutes: rest.spam_alert_window_minutes ?? 60,
@@ -489,6 +558,8 @@ async function save() {
     hydrateFields(fields, true)
     originsText.value = Array.isArray(res.data.allowed_origins) ? res.data.allowed_origins.join('\n') : ''
     notifyRecipientsText.value = Array.isArray(res.data.notify_recipients) ? res.data.notify_recipients.join('\n') : ''
+    notifyCcText.value = Array.isArray(res.data.notify_cc) ? res.data.notify_cc.join('\n') : ''
+    notifyBccText.value = Array.isArray(res.data.notify_bcc) ? res.data.notify_bcc.join('\n') : ''
     spamAlertRecipientsText.value = Array.isArray(res.data.spam_alert_recipients) ? res.data.spam_alert_recipients.join('\n') : ''
 
     toast.success(wasEdit ? 'Modifiche salvate correttamente.' : 'Form creato correttamente.', {
@@ -829,10 +900,37 @@ onUnmounted(() => {
             </label>
             <div v-if="form.notify_enabled" class="nested-box">
               <div class="form-row">
-                <label class="field-label small">Destinatari (un indirizzo per riga) <span style="color:var(--ed-high)">*</span></label>
+                <label class="field-label small">Destinatari — A / To (un indirizzo per riga) <span style="color:var(--ed-high)">*</span></label>
                 <textarea v-model="notifyRecipientsText" rows="2" placeholder="info@cliente.it&#10;commerciale@cliente.it"></textarea>
                 <p v-if="fieldErrors.notify_recipients" class="alert error small" style="margin-top:6px">{{ fieldErrors.notify_recipients[0] }}</p>
               </div>
+              <div class="grid-2">
+                <div class="form-row">
+                  <label class="field-label small">CC (opzionale, uno per riga)</label>
+                  <textarea v-model="notifyCcText" rows="2" placeholder="ufficio@cliente.it"></textarea>
+                  <p v-if="fieldErrors.notify_cc" class="alert error small" style="margin-top:6px">{{ fieldErrors.notify_cc[0] }}</p>
+                </div>
+                <div class="form-row">
+                  <label class="field-label small">BCC — copia nascosta (opzionale, uno per riga)</label>
+                  <textarea v-model="notifyBccText" rows="2" placeholder="archivio@agenzia.it"></textarea>
+                  <p v-if="fieldErrors.notify_bcc" class="alert error small" style="margin-top:6px">{{ fieldErrors.notify_bcc[0] }}</p>
+                </div>
+              </div>
+              <div class="grid-2">
+                <div class="form-row">
+                  <label class="field-label small">Nome mittente — From Name (opzionale)</label>
+                  <input v-model="form.notify_from_name" maxlength="190" :placeholder="mailStatus.from_name || 'ECF Forms'" />
+                  <p v-if="fieldErrors.notify_from_name" class="alert error small" style="margin-top:6px">{{ fieldErrors.notify_from_name[0] }}</p>
+                </div>
+                <div class="form-row">
+                  <label class="field-label small">Email mittente — From Email (opzionale)</label>
+                  <input v-model="form.notify_from_email" type="email" maxlength="190" :placeholder="mailStatus.from_address || 'noreply@esempio.it'" />
+                  <p v-if="fieldErrors.notify_from_email" class="alert error small" style="margin-top:6px">{{ fieldErrors.notify_from_email[0] }}</p>
+                </div>
+              </div>
+              <p class="muted small" style="margin:-6px 0 12px">
+                Lascia vuoto per usare il mittente SMTP predefinito del server. Un'email mittente personalizzata deve essere autorizzata dal server SMTP / DNS (SPF, DKIM).
+              </p>
               <div class="grid-2">
                 <div class="form-row">
                   <label class="field-label small">Oggetto (opzionale)</label>
@@ -917,6 +1015,26 @@ onUnmounted(() => {
                     </div>
                   </div>
                 </div>
+                <div class="grid-2">
+                  <div class="form-row">
+                    <label class="field-label small">Nome mittente — From Name (opzionale)</label>
+                    <input v-model="form.autoresponder_from_name" maxlength="190" :placeholder="mailStatus.from_name || 'Es. Nome Azienda'" />
+                    <p v-if="fieldErrors.autoresponder_from_name" class="alert error small" style="margin-top:6px">{{ fieldErrors.autoresponder_from_name[0] }}</p>
+                  </div>
+                  <div class="form-row">
+                    <label class="field-label small">Email mittente — From Email (opzionale)</label>
+                    <input v-model="form.autoresponder_from_email" type="email" maxlength="190" :placeholder="mailStatus.from_address || 'noreply@esempio.it'" />
+                    <p v-if="fieldErrors.autoresponder_from_email" class="alert error small" style="margin-top:6px">{{ fieldErrors.autoresponder_from_email[0] }}</p>
+                  </div>
+                </div>
+                <div class="form-row">
+                  <label class="field-label small">Reply-To (opzionale)</label>
+                  <input v-model="form.autoresponder_reply_to" type="email" maxlength="190" placeholder="info@cliente.it" />
+                  <p class="muted small" style="margin:4px 0 0">
+                    Indirizzo a cui arriveranno le risposte se l'utente risponde all'email automatica. L'eventuale <em>From Email</em> personalizzato deve essere autorizzato dal server SMTP / DNS (SPF, DKIM).
+                  </p>
+                  <p v-if="fieldErrors.autoresponder_reply_to" class="alert error small" style="margin-top:6px">{{ fieldErrors.autoresponder_reply_to[0] }}</p>
+                </div>
                 <div class="form-row" style="margin-bottom:0">
                   <label class="field-label small">Testo del messaggio <span style="color:var(--ed-high)">*</span></label>
                   <textarea ref="autoresponderBodyEl" v-model="form.autoresponder_body" rows="4" placeholder="Ciao {nome},&#10;&#10;abbiamo ricevuto la tua richiesta e ti risponderemo al più presto.&#10;&#10;{riepilogo}"></textarea>
@@ -948,6 +1066,9 @@ onUnmounted(() => {
                   {{ mailTesting ? 'Invio...' : 'Invia email di test' }}
                 </button>
               </div>
+              <p class="muted small" style="margin:6px 0 0">
+                Usa il mittente <em>From</em> salvato sul form (se impostato), utile per verificare subito che il server SMTP lo accetti.
+              </p>
             </div>
           </section>
 

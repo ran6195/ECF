@@ -84,7 +84,11 @@ final class NotificationService
             $message['html'],
             $message['text'],
             $message['reply_to'],
-            $attachments
+            $attachments,
+            $message['cc'],
+            $message['bcc'],
+            $message['from_email'],
+            $message['from_name']
         );
     }
 
@@ -104,12 +108,20 @@ final class NotificationService
             $message['to'],
             $message['subject'],
             $message['html'],
-            $message['text']
+            $message['text'],
+            $message['reply_to'],
+            [],
+            [],
+            [],
+            $message['from_email'],
+            $message['from_name']
         );
     }
 
     /**
      * Invia un'email di test per verificare la configurazione SMTP dall'admin.
+     * Se il form ha un mittente personalizzato (notifica o autoresponder), lo usa
+     * per verificare subito che il server SMTP lo accetti.
      *
      * @throws \RuntimeException
      */
@@ -124,14 +136,22 @@ final class NotificationService
         $port = Env::int('MAIL_PORT', 465);
         $now = date('d/m/Y H:i:s');
 
+        $fromEmail = $this->cleanEmail($form->notify_from_email) ?? $this->cleanEmail($form->autoresponder_from_email);
+        $fromName = $this->cleanHeaderName($form->notify_from_name) ?? $this->cleanHeaderName($form->autoresponder_from_name);
+        $effectiveFromEmail = $fromEmail ?? MailerService::fromAddress();
+        $effectiveFromName = $fromName ?? MailerService::fromName();
+        $senderDisplay = $effectiveFromName !== '' ? "{$effectiveFromName} <{$effectiveFromEmail}>" : $effectiveFromEmail;
+
         $subject = '[Test ECF] Verifica posta in uscita — ' . $this->stripNewlines($form->name);
         $formNameEsc = $this->e($form->name);
         $hostEsc = $this->e($host . ':' . $port);
+        $senderEsc = $this->e($senderDisplay);
         $nowEsc = $this->e($now);
 
         $innerHtml = <<<HTML
           <p style="margin:0 0 12px;">Questa è un'email di test inviata da <strong>ECF — Edysma Centralized Forms</strong> per verificare la configurazione della posta in uscita.</p>
           <p style="margin:0 0 12px;"><strong>Form:</strong> {$formNameEsc}<br>
+          <strong>Mittente:</strong> {$senderEsc}<br>
           <strong>Server SMTP:</strong> {$hostEsc}<br>
           <strong>Data/ora:</strong> {$nowEsc}</p>
           <p style="margin:0;color:#4b5563;font-size:13px;">Se leggi questo messaggio, l'invio SMTP funziona correttamente.</p>
@@ -140,11 +160,12 @@ final class NotificationService
         $html = $this->wrapHtml('Test posta in uscita', $innerHtml);
         $text = "Questa è un'email di test inviata da ECF — Edysma Centralized Forms.\n\n"
             . "Form: {$form->name}\n"
+            . "Mittente: {$senderDisplay}\n"
             . "Server SMTP: {$host}:{$port}\n"
             . "Data/ora: {$now}\n\n"
             . "Se leggi questo messaggio, l'invio SMTP funziona correttamente.\n";
 
-        $this->mailer->send($recipient, $subject, $html, $text);
+        $this->mailer->send($recipient, $subject, $html, $text, null, [], [], [], $fromEmail, $fromName);
     }
 
     /**
@@ -154,7 +175,7 @@ final class NotificationService
      * @param array<int, array{field_key: string, name: string, url: ?string}> $files
      *        file della submission; con url valorizzato vengono resi come link
      *        (modalità "link firmati"), altrimenti si intendono allegati.
-     * @return array{subject: string, html: string, text: string, reply_to: ?string}
+     * @return array{subject: string, html: string, text: string, reply_to: ?string, cc: string[], bcc: string[], from_email: ?string, from_name: ?string}
      */
     public function buildNotification(
         Form $form,
@@ -248,19 +269,27 @@ final class NotificationService
             }
         }
 
+        $toSet = $this->emailSet(is_array($form->notify_recipients) ? $form->notify_recipients : []);
+        $cc = $this->deduplicatedEmails(is_array($form->notify_cc) ? $form->notify_cc : [], $toSet);
+        $bcc = $this->deduplicatedEmails(is_array($form->notify_bcc) ? $form->notify_bcc : [], $toSet);
+
         return [
             'subject' => $subject,
             'html' => $html,
             'text' => $text,
             'reply_to' => $replyTo,
+            'cc' => $cc,
+            'bcc' => $bcc,
+            'from_email' => $this->cleanEmail($form->notify_from_email),
+            'from_name' => $this->cleanHeaderName($form->notify_from_name),
         ];
     }
 
     /**
-     * Costruisce destinatario, oggetto e corpo HTML/testo per l'autoresponder.
+     * Costruisce destinatario, oggetto, mittente, Reply-To e corpo HTML/testo per l'autoresponder.
      *
      * @param array<string, mixed> $payload
-     * @return array{to: string, subject: string, html: string, text: string}
+     * @return array{to: string, subject: string, html: string, text: string, from_email: ?string, from_name: ?string, reply_to: ?string}
      * @throws \RuntimeException se manca un indirizzo email valido nel payload
      */
     public function buildAutoresponder(Form $form, array $payload): array
@@ -287,6 +316,9 @@ final class NotificationService
             'subject' => $subject,
             'html' => $html,
             'text' => $rendered['text'],
+            'from_email' => $this->cleanEmail($form->autoresponder_from_email),
+            'from_name' => $this->cleanHeaderName($form->autoresponder_from_name),
+            'reply_to' => $this->cleanEmail($form->autoresponder_reply_to),
         ];
     }
 
@@ -609,6 +641,70 @@ final class NotificationService
     private function stripNewlines(string $value): string
     {
         return trim((string) preg_replace('/[\r\n]+/', ' ', $value));
+    }
+
+    private function cleanHeaderName(mixed $value): ?string
+    {
+        if (!is_string($value)) {
+            return null;
+        }
+        $clean = $this->stripNewlines($value);
+
+        return $clean !== '' ? $clean : null;
+    }
+
+    private function cleanEmail(mixed $value): ?string
+    {
+        if (!is_string($value)) {
+            return null;
+        }
+        $clean = trim((string) preg_replace('/[\r\n]+/', '', $value));
+
+        return ($clean !== '' && filter_var($clean, FILTER_VALIDATE_EMAIL) !== false) ? $clean : null;
+    }
+
+    /**
+     * @param array<int, mixed> $list
+     * @return array<string, bool>
+     */
+    private function emailSet(array $list): array
+    {
+        $set = [];
+        foreach ($list as $item) {
+            $email = $this->cleanEmail($item);
+            if ($email !== null) {
+                $set[strtolower($email)] = true;
+            }
+        }
+
+        return $set;
+    }
+
+    /**
+     * Filtra indirizzi validi evitando duplicati (case-insensitive) rispetto a `$seen`,
+     * aggiornando `$seen` sul posto così BCC evita duplicati anche rispetto a CC.
+     *
+     * @param array<int, mixed> $list
+     * @param array<string, bool> $seen
+     * @return string[]
+     */
+    private function deduplicatedEmails(array $list, array &$seen): array
+    {
+        $out = [];
+        foreach ($list as $item) {
+            $email = $this->cleanEmail($item);
+            if ($email === null) {
+                continue;
+            }
+            $lower = strtolower($email);
+            if (isset($seen[$lower])) {
+                continue;
+            }
+            $seen[$lower] = true;
+            $out[] = $email;
+        }
+
+        return $out;
     }
 
     private function e(string $value): string

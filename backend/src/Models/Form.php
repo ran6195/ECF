@@ -27,11 +27,18 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property array|null $brevo_field_mapping
  * @property bool $notify_enabled
  * @property array|null $notify_recipients
+ * @property array|null $notify_cc
+ * @property array|null $notify_bcc
+ * @property string|null $notify_from_name
+ * @property string|null $notify_from_email
  * @property string|null $notify_subject
  * @property string|null $notify_reply_to_field
  * @property string|null $notify_body
  * @property bool $autoresponder_enabled
  * @property string|null $autoresponder_email_field
+ * @property string|null $autoresponder_from_name
+ * @property string|null $autoresponder_from_email
+ * @property string|null $autoresponder_reply_to
  * @property string|null $autoresponder_subject
  * @property string|null $autoresponder_body
  * @property bool $spam_alert_enabled
@@ -66,11 +73,18 @@ class Form extends Model
         'brevo_field_mapping',
         'notify_enabled',
         'notify_recipients',
+        'notify_cc',
+        'notify_bcc',
+        'notify_from_name',
+        'notify_from_email',
         'notify_subject',
         'notify_reply_to_field',
         'notify_body',
         'autoresponder_enabled',
         'autoresponder_email_field',
+        'autoresponder_from_name',
+        'autoresponder_from_email',
+        'autoresponder_reply_to',
         'autoresponder_subject',
         'autoresponder_body',
         'spam_alert_enabled',
@@ -91,6 +105,8 @@ class Form extends Model
         'brevo_field_mapping' => 'array',
         'notify_enabled' => 'boolean',
         'notify_recipients' => 'array',
+        'notify_cc' => 'array',
+        'notify_bcc' => 'array',
         'autoresponder_enabled' => 'boolean',
         'spam_alert_enabled' => 'boolean',
         'spam_alert_threshold' => 'integer',

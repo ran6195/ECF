@@ -289,4 +289,58 @@ final class NotificationServiceTest extends TestCase
         $this->assertStringContainsString('È stata ricevuta una nuova compilazione per il form', $msg['html']);
         $this->assertStringContainsString('Nuova compilazione ricevuta per: Contatti', $msg['text']);
     }
+
+    public function testNotificationSupportsCcBccDeduplicationAndCustomSender(): void
+    {
+        $form = Support::makeForm(
+            [['key' => 'email', 'label' => 'Email', 'type' => 'email']],
+            [
+                'name' => 'Preventivi',
+                'notify_enabled' => true,
+                'notify_recipients' => ['info@cliente.it'],
+                'notify_cc' => ['INFO@cliente.it', 'sales@cliente.it', 'Sales@Cliente.it', 'non-valida'],
+                'notify_bcc' => ['sales@cliente.it', 'archivio@edysma.com', 'info@cliente.it'],
+                'notify_from_name' => "Notifiche\r\nCliente",
+                'notify_from_email' => 'noreply@edysma.com',
+            ]
+        );
+
+        $msg = (new NotificationService())->buildNotification($form, ['email' => 'lead@esempio.it']);
+
+        $this->assertSame(['sales@cliente.it'], $msg['cc']);
+        $this->assertSame(['archivio@edysma.com'], $msg['bcc']);
+        $this->assertSame('Notifiche Cliente', $msg['from_name']);
+        $this->assertSame('noreply@edysma.com', $msg['from_email']);
+    }
+
+    public function testAutoresponderSupportsIndependentSenderAndReplyTo(): void
+    {
+        $form = Support::makeForm(
+            [
+                ['key' => 'nome', 'label' => 'Nome', 'type' => 'text'],
+                ['key' => 'email', 'label' => 'Email', 'type' => 'email'],
+            ],
+            [
+                'name' => 'Richiesta Info',
+                'notify_from_name' => 'Sistema Interno',
+                'notify_from_email' => 'internal@edysma.com',
+                'autoresponder_enabled' => true,
+                'autoresponder_email_field' => 'email',
+                'autoresponder_from_name' => 'Arredo Bagno Mira',
+                'autoresponder_from_email' => 'conferme@edysma.com',
+                'autoresponder_reply_to' => 'info@arredobagnomira.it',
+                'autoresponder_body' => 'Grazie {nome}!',
+            ]
+        );
+
+        $msg = (new NotificationService())->buildAutoresponder($form, [
+            'nome' => 'Sara',
+            'email' => 'sara@esempio.it',
+        ]);
+
+        $this->assertSame('sara@esempio.it', $msg['to']);
+        $this->assertSame('Arredo Bagno Mira', $msg['from_name']);
+        $this->assertSame('conferme@edysma.com', $msg['from_email']);
+        $this->assertSame('info@arredobagnomira.it', $msg['reply_to']);
+    }
 }

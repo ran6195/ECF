@@ -18,6 +18,13 @@ const draft = reactive({
   description: '',
   originsText: '',
   recipientsText: '',
+  ccText: '',
+  bccText: '',
+  notifyFromName: '',
+  notifyFromEmail: '',
+  autoresponderFromName: '',
+  autoresponderFromEmail: '',
+  autoresponderReplyTo: '',
 })
 
 const deleteTarget = ref(null)
@@ -42,6 +49,13 @@ function openCreate() {
   draft.description = ''
   draft.originsText = ''
   draft.recipientsText = ''
+  draft.ccText = ''
+  draft.bccText = ''
+  draft.notifyFromName = ''
+  draft.notifyFromEmail = ''
+  draft.autoresponderFromName = ''
+  draft.autoresponderFromEmail = ''
+  draft.autoresponderReplyTo = ''
   modalOpen.value = true
 }
 
@@ -56,6 +70,17 @@ function openEdit(project) {
   draft.recipientsText = Array.isArray(project.default_notify_recipients)
     ? project.default_notify_recipients.join('\n')
     : ''
+  draft.ccText = Array.isArray(project.default_notify_cc)
+    ? project.default_notify_cc.join('\n')
+    : ''
+  draft.bccText = Array.isArray(project.default_notify_bcc)
+    ? project.default_notify_bcc.join('\n')
+    : ''
+  draft.notifyFromName = project.default_notify_from_name || ''
+  draft.notifyFromEmail = project.default_notify_from_email || ''
+  draft.autoresponderFromName = project.default_autoresponder_from_name || ''
+  draft.autoresponderFromEmail = project.default_autoresponder_from_email || ''
+  draft.autoresponderReplyTo = project.default_autoresponder_reply_to || ''
   modalOpen.value = true
 }
 
@@ -81,6 +106,13 @@ async function save() {
       description: draft.description.trim() || null,
       default_allowed_origins: parseLines(draft.originsText),
       default_notify_recipients: parseLines(draft.recipientsText),
+      default_notify_cc: parseLines(draft.ccText),
+      default_notify_bcc: parseLines(draft.bccText),
+      default_notify_from_name: draft.notifyFromName.trim() || null,
+      default_notify_from_email: draft.notifyFromEmail.trim() || null,
+      default_autoresponder_from_name: draft.autoresponderFromName.trim() || null,
+      default_autoresponder_from_email: draft.autoresponderFromEmail.trim() || null,
+      default_autoresponder_reply_to: draft.autoresponderReplyTo.trim() || null,
     }
 
     if (editingId.value) {
@@ -199,6 +231,36 @@ onUnmounted(() => {
                 </span>
                 <span v-else class="muted">Nessuno</span>
               </div>
+              <div v-if="p.default_notify_cc?.length" class="default-item">
+                <span class="default-label">CC:</span>
+                <span class="default-values">
+                  <code v-for="r in p.default_notify_cc" :key="r">{{ r }}</code>
+                </span>
+              </div>
+              <div v-if="p.default_notify_bcc?.length" class="default-item">
+                <span class="default-label">BCC:</span>
+                <span class="default-values">
+                  <code v-for="r in p.default_notify_bcc" :key="r">{{ r }}</code>
+                </span>
+              </div>
+              <div v-if="p.default_notify_from_name || p.default_notify_from_email" class="default-item">
+                <span class="default-label">From notifica:</span>
+                <span class="default-values">
+                  <code>{{ [p.default_notify_from_name, p.default_notify_from_email ? `<${p.default_notify_from_email}>` : ''].filter(Boolean).join(' ') }}</code>
+                </span>
+              </div>
+              <div v-if="p.default_autoresponder_from_name || p.default_autoresponder_from_email" class="default-item">
+                <span class="default-label">From autoresponder:</span>
+                <span class="default-values">
+                  <code>{{ [p.default_autoresponder_from_name, p.default_autoresponder_from_email ? `<${p.default_autoresponder_from_email}>` : ''].filter(Boolean).join(' ') }}</code>
+                </span>
+              </div>
+              <div v-if="p.default_autoresponder_reply_to" class="default-item">
+                <span class="default-label">Reply-To autoresponder:</span>
+                <span class="default-values">
+                  <code>{{ p.default_autoresponder_reply_to }}</code>
+                </span>
+              </div>
             </div>
           </div>
 
@@ -265,11 +327,11 @@ onUnmounted(() => {
           </div>
 
           <div class="field-group">
-            <label class="field-label" for="proj-recipients">Destinatari notifica email di default (uno per riga)</label>
+            <label class="field-label" for="proj-recipients">Destinatari notifica email (To) di default (uno per riga)</label>
             <textarea
               id="proj-recipients"
               v-model="draft.recipientsText"
-              rows="3"
+              rows="2"
               placeholder="info@cliente.it&#10;commerciale@cliente.it"
             ></textarea>
             <p class="muted small" style="margin:4px 0 0">
@@ -277,6 +339,111 @@ onUnmounted(() => {
             </p>
             <p v-if="firstError('default_notify_recipients')" class="field-err">
               {{ firstError('default_notify_recipients') }}
+            </p>
+          </div>
+
+          <div class="grid-2">
+            <div class="field-group">
+              <label class="field-label" for="proj-cc">CC notifica di default (uno per riga)</label>
+              <textarea
+                id="proj-cc"
+                v-model="draft.ccText"
+                rows="2"
+                placeholder="ufficio@cliente.it"
+              ></textarea>
+              <p v-if="firstError('default_notify_cc')" class="field-err">
+                {{ firstError('default_notify_cc') }}
+              </p>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="proj-bcc">BCC notifica di default (uno per riga)</label>
+              <textarea
+                id="proj-bcc"
+                v-model="draft.bccText"
+                rows="2"
+                placeholder="archivio@agenzia.it"
+              ></textarea>
+              <p v-if="firstError('default_notify_bcc')" class="field-err">
+                {{ firstError('default_notify_bcc') }}
+              </p>
+            </div>
+          </div>
+
+          <div class="email-defaults-box">
+            <div class="email-defaults-title">Mittente email di default (opzionale)</div>
+            <div class="grid-2">
+              <div class="field-group">
+                <label class="field-label" for="proj-nfn">Nome mittente notifiche</label>
+                <input
+                  id="proj-nfn"
+                  v-model="draft.notifyFromName"
+                  type="text"
+                  maxlength="190"
+                  placeholder="Es. Richieste Sito Cliente"
+                />
+                <p v-if="firstError('default_notify_from_name')" class="field-err">
+                  {{ firstError('default_notify_from_name') }}
+                </p>
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="proj-nfe">Email mittente notifiche</label>
+                <input
+                  id="proj-nfe"
+                  v-model="draft.notifyFromEmail"
+                  type="email"
+                  maxlength="190"
+                  placeholder="noreply@dominio-autorizzato.it"
+                />
+                <p v-if="firstError('default_notify_from_email')" class="field-err">
+                  {{ firstError('default_notify_from_email') }}
+                </p>
+              </div>
+            </div>
+
+            <div class="grid-2">
+              <div class="field-group">
+                <label class="field-label" for="proj-afn">Nome mittente autoresponder</label>
+                <input
+                  id="proj-afn"
+                  v-model="draft.autoresponderFromName"
+                  type="text"
+                  maxlength="190"
+                  placeholder="Es. Arredo Bagno Mira"
+                />
+                <p v-if="firstError('default_autoresponder_from_name')" class="field-err">
+                  {{ firstError('default_autoresponder_from_name') }}
+                </p>
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="proj-afe">Email mittente autoresponder</label>
+                <input
+                  id="proj-afe"
+                  v-model="draft.autoresponderFromEmail"
+                  type="email"
+                  maxlength="190"
+                  placeholder="noreply@dominio-autorizzato.it"
+                />
+                <p v-if="firstError('default_autoresponder_from_email')" class="field-err">
+                  {{ firstError('default_autoresponder_from_email') }}
+                </p>
+              </div>
+            </div>
+
+            <div class="field-group" style="margin-bottom:4px">
+              <label class="field-label" for="proj-art">Reply-To autoresponder</label>
+              <input
+                id="proj-art"
+                v-model="draft.autoresponderReplyTo"
+                type="email"
+                maxlength="190"
+                placeholder="info@cliente.it"
+              />
+              <p v-if="firstError('default_autoresponder_reply_to')" class="field-err">
+                {{ firstError('default_autoresponder_reply_to') }}
+              </p>
+            </div>
+            <p class="muted small" style="margin:4px 0 0">
+              Le email mittente (<em>From Email</em>) personalizzate devono essere autorizzate dal server SMTP / DNS (SPF, DKIM).
             </p>
           </div>
 
@@ -390,12 +557,32 @@ onUnmounted(() => {
 }
 .modal {
   width: 100%;
-  max-width: 540px;
+  max-width: 640px;
   max-height: 90vh;
   overflow: auto;
   margin: 0;
   padding: 20px 22px;
   box-shadow: var(--ed-shadow-pop);
+}
+.grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.email-defaults-box {
+  background: var(--ed-surface-alt, #f8fafc);
+  border: 1px solid var(--ed-line-soft);
+  border-radius: 8px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+}
+.email-defaults-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ed-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  margin-bottom: 10px;
 }
 .field-group {
   margin-bottom: 14px;
@@ -426,6 +613,9 @@ onUnmounted(() => {
   }
   .project-actions {
     flex-wrap: wrap;
+  }
+  .grid-2 {
+    grid-template-columns: 1fr;
   }
 }
 </style>

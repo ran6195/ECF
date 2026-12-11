@@ -85,6 +85,13 @@ final class ProjectTest extends TestCase
             $t->text('description')->nullable();
             $t->text('default_allowed_origins')->nullable();
             $t->text('default_notify_recipients')->nullable();
+            $t->text('default_notify_cc')->nullable();
+            $t->text('default_notify_bcc')->nullable();
+            $t->string('default_notify_from_name', 190)->nullable();
+            $t->string('default_notify_from_email', 190)->nullable();
+            $t->string('default_autoresponder_from_name', 190)->nullable();
+            $t->string('default_autoresponder_from_email', 190)->nullable();
+            $t->string('default_autoresponder_reply_to', 190)->nullable();
             $t->timestamps();
         });
 
@@ -107,11 +114,18 @@ final class ProjectTest extends TestCase
             $t->text('brevo_field_mapping')->nullable();
             $t->boolean('notify_enabled')->default(false);
             $t->text('notify_recipients')->nullable();
+            $t->text('notify_cc')->nullable();
+            $t->text('notify_bcc')->nullable();
+            $t->string('notify_from_name', 190)->nullable();
+            $t->string('notify_from_email', 190)->nullable();
             $t->string('notify_subject', 190)->nullable();
             $t->string('notify_reply_to_field', 100)->nullable();
             $t->text('notify_body')->nullable();
             $t->boolean('autoresponder_enabled')->default(false);
             $t->string('autoresponder_email_field', 100)->nullable();
+            $t->string('autoresponder_from_name', 190)->nullable();
+            $t->string('autoresponder_from_email', 190)->nullable();
+            $t->string('autoresponder_reply_to', 190)->nullable();
             $t->string('autoresponder_subject', 190)->nullable();
             $t->text('autoresponder_body')->nullable();
             $t->boolean('spam_alert_enabled')->default(true);
@@ -571,5 +585,87 @@ final class ProjectTest extends TestCase
         self::assertSame(200, $resUnassign->getStatusCode());
         self::assertNull($this->json($resUnassign)['data']['project_id']);
         self::assertNull(Form::find($form->id)->project_id);
+    }
+
+    public function testProjectEmailSenderCcBccDefaultsPrecompileNewFormsAndAllowOverrides(): void
+    {
+        $admin = $this->createUser(User::ROLE_ADMIN, 'admin-mail@edysma.test');
+
+        // 1. Crea progetto con default CC, BCC, From separati e Reply-To autoresponder
+        $resProj = $this->jwtRequest($admin, 'POST', '/api/projects', [
+            'name' => 'Cliente Email Custom',
+            'default_allowed_origins' => ['https://www.cliente.it'],
+            'default_notify_recipients' => ['Info@Cliente.it'],
+            'default_notify_cc' => ['Sales@Cliente.it'],
+            'default_notify_bcc' => ['Archivio@Edysma.com'],
+            'default_notify_from_name' => 'Notifiche Cliente',
+            'default_notify_from_email' => 'NoReply@Edysma.com',
+            'default_autoresponder_from_name' => 'Cliente Srl',
+            'default_autoresponder_from_email' => 'Conferme@Edysma.com',
+            'default_autoresponder_reply_to' => 'Risposte@Cliente.it',
+        ]);
+        self::assertSame(201, $resProj->getStatusCode());
+        $project = $this->json($resProj)['data'];
+        self::assertSame(['sales@cliente.it'], $project['default_notify_cc']);
+        self::assertSame(['archivio@edysma.com'], $project['default_notify_bcc']);
+        self::assertSame('Notifiche Cliente', $project['default_notify_from_name']);
+        self::assertSame('noreply@edysma.com', $project['default_notify_from_email']);
+        self::assertSame('Cliente Srl', $project['default_autoresponder_from_name']);
+        self::assertSame('conferme@edysma.com', $project['default_autoresponder_from_email']);
+        self::assertSame('risposte@cliente.it', $project['default_autoresponder_reply_to']);
+
+        // 2. Nuovo form nel progetto senza campi email → eredita tutti i default
+        $resForm = $this->jwtRequest($admin, 'POST', '/api/forms', [
+            'project_id' => $project['id'],
+            'name' => 'Contatti Ereditati',
+            'fields' => [['key' => 'email', 'label' => 'Email', 'type' => 'email', 'required' => true]],
+        ]);
+        self::assertSame(201, $resForm->getStatusCode());
+        $form = $this->json($resForm)['data'];
+        self::assertTrue($form['notify_enabled']);
+        self::assertSame(['info@cliente.it'], $form['notify_recipients']);
+        self::assertSame(['sales@cliente.it'], $form['notify_cc']);
+        self::assertSame(['archivio@edysma.com'], $form['notify_bcc']);
+        self::assertSame('Notifiche Cliente', $form['notify_from_name']);
+        self::assertSame('noreply@edysma.com', $form['notify_from_email']);
+        self::assertSame('Cliente Srl', $form['autoresponder_from_name']);
+        self::assertSame('conferme@edysma.com', $form['autoresponder_from_email']);
+        self::assertSame('risposte@cliente.it', $form['autoresponder_reply_to']);
+
+        // 3. Nuovo form con override espliciti → mantiene gli override e eredita il resto
+        $resOverride = $this->jwtRequest($admin, 'POST', '/api/forms', [
+            'project_id' => $project['id'],
+            'name' => 'Contatti Override',
+            'notify_cc' => ['custom-cc@cliente.it'],
+            'notify_from_name' => 'Custom Sender',
+            'autoresponder_reply_to' => 'supporto@cliente.it',
+            'fields' => [['key' => 'email', 'label' => 'Email', 'type' => 'email', 'required' => true]],
+        ]);
+        self::assertSame(201, $resOverride->getStatusCode());
+        $overrideForm = $this->json($resOverride)['data'];
+        self::assertSame(['custom-cc@cliente.it'], $overrideForm['notify_cc']);
+        self::assertSame(['archivio@edysma.com'], $overrideForm['notify_bcc']);
+        self::assertSame('Custom Sender', $overrideForm['notify_from_name']);
+        self::assertSame('supporto@cliente.it', $overrideForm['autoresponder_reply_to']);
+
+        // 4. Validazione 422 su email non valida nel progetto e nel form
+        $badProj = $this->jwtRequest($admin, 'POST', '/api/projects', [
+            'name' => 'Bad Email',
+            'default_notify_cc' => ['non-valida'],
+            'default_autoresponder_reply_to' => 'anche-questa-no',
+        ]);
+        self::assertSame(422, $badProj->getStatusCode());
+
+        $badForm = $this->jwtRequest($admin, 'POST', '/api/forms', [
+            'name' => 'Bad Form Email',
+            'notify_bcc' => ['invalid-bcc'],
+            'notify_from_email' => 'invalid-from',
+            'autoresponder_reply_to' => 'invalid-reply',
+        ]);
+        self::assertSame(422, $badForm->getStatusCode());
+        $badErrors = $this->json($badForm)['errors'];
+        self::assertArrayHasKey('notify_bcc', $badErrors);
+        self::assertArrayHasKey('notify_from_email', $badErrors);
+        self::assertArrayHasKey('autoresponder_reply_to', $badErrors);
     }
 }

@@ -33,11 +33,22 @@ final class MailerService
         return trim((string) Env::get('MAIL_USERNAME', ''));
     }
 
+    public static function fromName(): string
+    {
+        $name = trim((string) Env::get('MAIL_FROM_NAME', 'ECF Forms'));
+
+        return $name !== '' ? $name : 'ECF Forms';
+    }
+
     /**
      * Invia un'email HTML (+ fallback testo puro) tramite SMTP.
      *
-     * @param string|string[] $recipients uno o più indirizzi email destinatari
+     * @param string|string[] $recipients uno o più indirizzi email destinatari (To)
      * @param array<int, array{path: string, name: string, mime?: string}> $attachments
+     * @param string[] $cc destinatari in copia conoscenza (CC), deduplicati rispetto a To
+     * @param string[] $bcc destinatari in copia nascosta (BCC), deduplicati rispetto a To e CC
+     * @param ?string $fromAddress indirizzo mittente personalizzato (fallback: MAIL_FROM_ADDRESS)
+     * @param ?string $fromName nome mittente personalizzato (fallback: MAIL_FROM_NAME)
      * @throws \RuntimeException se SMTP non configurato o invio fallito
      */
     public function send(
@@ -46,7 +57,11 @@ final class MailerService
         string $htmlBody,
         string $textBody,
         ?string $replyTo = null,
-        array $attachments = []
+        array $attachments = [],
+        array $cc = [],
+        array $bcc = [],
+        ?string $fromAddress = null,
+        ?string $fromName = null
     ): void {
         if (!self::isConfigured()) {
             throw new \RuntimeException('Posta in uscita non configurata sul server (verifica MAIL_HOST e MAIL_FROM_ADDRESS in app/.env).');
@@ -54,9 +69,15 @@ final class MailerService
 
         $toList = is_array($recipients) ? $recipients : [$recipients];
         $validTo = [];
+        $seen = [];
         foreach ($toList as $addr) {
-            $clean = trim((string) $addr);
-            if ($clean !== '' && filter_var($clean, FILTER_VALIDATE_EMAIL) !== false) {
+            $clean = trim((string) preg_replace('/[\r\n]+/', '', (string) $addr));
+            if ($clean === '' || filter_var($clean, FILTER_VALIDATE_EMAIL) === false) {
+                continue;
+            }
+            $lower = strtolower($clean);
+            if (!isset($seen[$lower])) {
+                $seen[$lower] = true;
                 $validTo[] = $clean;
             }
         }
@@ -64,13 +85,49 @@ final class MailerService
             throw new \RuntimeException('Nessun indirizzo destinatario valido.');
         }
 
+        $validCc = [];
+        foreach ($cc as $addr) {
+            $clean = trim((string) preg_replace('/[\r\n]+/', '', (string) $addr));
+            if ($clean === '' || filter_var($clean, FILTER_VALIDATE_EMAIL) === false) {
+                continue;
+            }
+            $lower = strtolower($clean);
+            if (!isset($seen[$lower])) {
+                $seen[$lower] = true;
+                $validCc[] = $clean;
+            }
+        }
+
+        $validBcc = [];
+        foreach ($bcc as $addr) {
+            $clean = trim((string) preg_replace('/[\r\n]+/', '', (string) $addr));
+            if ($clean === '' || filter_var($clean, FILTER_VALIDATE_EMAIL) === false) {
+                continue;
+            }
+            $lower = strtolower($clean);
+            if (!isset($seen[$lower])) {
+                $seen[$lower] = true;
+                $validBcc[] = $clean;
+            }
+        }
+
         $host = trim((string) Env::get('MAIL_HOST', ''));
         $port = Env::int('MAIL_PORT', 465);
         $encryption = strtolower(trim((string) Env::get('MAIL_ENCRYPTION', 'ssl')));
         $username = trim((string) Env::get('MAIL_USERNAME', ''));
         $password = (string) Env::get('MAIL_PASSWORD', '');
-        $fromAddress = self::fromAddress();
-        $fromName = trim((string) Env::get('MAIL_FROM_NAME', 'ECF Forms'));
+
+        $customFromAddress = $fromAddress !== null
+            ? trim((string) preg_replace('/[\r\n]+/', '', $fromAddress))
+            : '';
+        $resolvedFromAddress = ($customFromAddress !== '' && filter_var($customFromAddress, FILTER_VALIDATE_EMAIL) !== false)
+            ? $customFromAddress
+            : self::fromAddress();
+
+        $customFromName = $fromName !== null
+            ? trim((string) preg_replace('/[\r\n]+/', ' ', $fromName))
+            : '';
+        $resolvedFromName = $customFromName !== '' ? $customFromName : self::fromName();
 
         $mail = new PHPMailer(true);
 
@@ -99,14 +156,20 @@ final class MailerService
                 $mail->SMTPAutoTLS = false;
             }
 
-            $mail->setFrom($fromAddress, $fromName);
+            $mail->setFrom($resolvedFromAddress, $resolvedFromName);
 
             foreach ($validTo as $addr) {
                 $mail->addAddress($addr);
             }
+            foreach ($validCc as $addr) {
+                $mail->addCC($addr);
+            }
+            foreach ($validBcc as $addr) {
+                $mail->addBCC($addr);
+            }
 
             if ($replyTo !== null) {
-                $replyTo = trim($replyTo);
+                $replyTo = trim((string) preg_replace('/[\r\n]+/', '', $replyTo));
                 if ($replyTo !== '' && filter_var($replyTo, FILTER_VALIDATE_EMAIL) !== false) {
                     $mail->addReplyTo($replyTo);
                 }

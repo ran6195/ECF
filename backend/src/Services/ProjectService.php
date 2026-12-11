@@ -56,17 +56,42 @@ final class ProjectService
             }
         }
 
-        if (array_key_exists('default_notify_recipients', $body) && $body['default_notify_recipients'] !== null) {
-            if (!is_array($body['default_notify_recipients'])) {
-                $errors['default_notify_recipients'][] = 'Deve essere un elenco di indirizzi email oppure null.';
-            } else {
-                foreach ($body['default_notify_recipients'] as $idx => $email) {
-                    $clean = trim((string) $email);
-                    if ($clean === '') {
-                        continue;
+        foreach (['default_notify_recipients', 'default_notify_cc', 'default_notify_bcc'] as $listField) {
+            if (array_key_exists($listField, $body) && $body[$listField] !== null) {
+                if (!is_array($body[$listField])) {
+                    $errors[$listField][] = 'Deve essere un elenco di indirizzi email oppure null.';
+                } else {
+                    foreach ($body[$listField] as $idx => $email) {
+                        $clean = trim((string) $email);
+                        if ($clean === '') {
+                            continue;
+                        }
+                        if (filter_var($clean, FILTER_VALIDATE_EMAIL) === false) {
+                            $errors["{$listField}.{$idx}"][] = "Indirizzo email non valido: '{$clean}'.";
+                        }
                     }
-                    if (filter_var($clean, FILTER_VALIDATE_EMAIL) === false) {
-                        $errors["default_notify_recipients.{$idx}"][] = "Indirizzo email non valido: '{$clean}'.";
+                }
+            }
+        }
+
+        foreach (['default_notify_from_name', 'default_autoresponder_from_name'] as $nameField) {
+            if (array_key_exists($nameField, $body) && $body[$nameField] !== null) {
+                if (!is_string($body[$nameField])) {
+                    $errors[$nameField][] = 'Il nome mittente deve essere una stringa o null.';
+                } elseif (mb_strlen(trim($body[$nameField])) > 190) {
+                    $errors[$nameField][] = 'Il nome mittente non può superare i 190 caratteri.';
+                }
+            }
+        }
+
+        foreach (['default_notify_from_email', 'default_autoresponder_from_email', 'default_autoresponder_reply_to'] as $emailField) {
+            if (array_key_exists($emailField, $body) && $body[$emailField] !== null) {
+                if (!is_string($body[$emailField])) {
+                    $errors[$emailField][] = 'Deve essere un indirizzo email valido o null.';
+                } else {
+                    $clean = trim($body[$emailField]);
+                    if ($clean !== '' && (mb_strlen($clean) > 190 || filter_var($clean, FILTER_VALIDATE_EMAIL) === false)) {
+                        $errors[$emailField][] = "Indirizzo email non valido: '{$clean}'.";
                     }
                 }
             }
@@ -98,6 +123,27 @@ final class ProjectService
         if (!$partial || array_key_exists('default_notify_recipients', $body)) {
             $attrs['default_notify_recipients'] = $this->normalizeEmailList($body['default_notify_recipients'] ?? null);
         }
+        if (!$partial || array_key_exists('default_notify_cc', $body)) {
+            $attrs['default_notify_cc'] = $this->normalizeEmailList($body['default_notify_cc'] ?? null);
+        }
+        if (!$partial || array_key_exists('default_notify_bcc', $body)) {
+            $attrs['default_notify_bcc'] = $this->normalizeEmailList($body['default_notify_bcc'] ?? null);
+        }
+        if (!$partial || array_key_exists('default_notify_from_name', $body)) {
+            $attrs['default_notify_from_name'] = $this->normalizeHeaderName($body['default_notify_from_name'] ?? null);
+        }
+        if (!$partial || array_key_exists('default_notify_from_email', $body)) {
+            $attrs['default_notify_from_email'] = $this->normalizeSingleEmail($body['default_notify_from_email'] ?? null);
+        }
+        if (!$partial || array_key_exists('default_autoresponder_from_name', $body)) {
+            $attrs['default_autoresponder_from_name'] = $this->normalizeHeaderName($body['default_autoresponder_from_name'] ?? null);
+        }
+        if (!$partial || array_key_exists('default_autoresponder_from_email', $body)) {
+            $attrs['default_autoresponder_from_email'] = $this->normalizeSingleEmail($body['default_autoresponder_from_email'] ?? null);
+        }
+        if (!$partial || array_key_exists('default_autoresponder_reply_to', $body)) {
+            $attrs['default_autoresponder_reply_to'] = $this->normalizeSingleEmail($body['default_autoresponder_reply_to'] ?? null);
+        }
 
         return $attrs;
     }
@@ -122,6 +168,30 @@ final class ProjectService
             // Se il chiamante non ha esplicitamente spento le notifiche, le abilitiamo insieme ai destinatari di default.
             if (!array_key_exists('notify_enabled', $payload)) {
                 $payload['notify_enabled'] = true;
+            }
+        }
+
+        $cc = is_array($project->default_notify_cc) ? $project->default_notify_cc : [];
+        if ($cc !== [] && (!array_key_exists('notify_cc', $payload) || $payload['notify_cc'] === null || $payload['notify_cc'] === [])) {
+            $payload['notify_cc'] = $cc;
+        }
+
+        $bcc = is_array($project->default_notify_bcc) ? $project->default_notify_bcc : [];
+        if ($bcc !== [] && (!array_key_exists('notify_bcc', $payload) || $payload['notify_bcc'] === null || $payload['notify_bcc'] === [])) {
+            $payload['notify_bcc'] = $bcc;
+        }
+
+        $scalarMap = [
+            'default_notify_from_name' => 'notify_from_name',
+            'default_notify_from_email' => 'notify_from_email',
+            'default_autoresponder_from_name' => 'autoresponder_from_name',
+            'default_autoresponder_from_email' => 'autoresponder_from_email',
+            'default_autoresponder_reply_to' => 'autoresponder_reply_to',
+        ];
+        foreach ($scalarMap as $projKey => $formKey) {
+            $val = is_string($project->{$projKey} ?? null) ? trim((string) $project->{$projKey}) : '';
+            if ($val !== '' && (!array_key_exists($formKey, $payload) || $payload[$formKey] === null || trim((string) $payload[$formKey]) === '')) {
+                $payload[$formKey] = $val;
             }
         }
 
@@ -200,6 +270,13 @@ final class ProjectService
             'description' => $project->description,
             'default_allowed_origins' => $project->default_allowed_origins,
             'default_notify_recipients' => $project->default_notify_recipients,
+            'default_notify_cc' => $project->default_notify_cc,
+            'default_notify_bcc' => $project->default_notify_bcc,
+            'default_notify_from_name' => $project->default_notify_from_name,
+            'default_notify_from_email' => $project->default_notify_from_email,
+            'default_autoresponder_from_name' => $project->default_autoresponder_from_name,
+            'default_autoresponder_from_email' => $project->default_autoresponder_from_email,
+            'default_autoresponder_reply_to' => $project->default_autoresponder_reply_to,
             'created_at' => optional($project->created_at)->toDateTimeString(),
             'updated_at' => optional($project->updated_at)->toDateTimeString(),
         ];
@@ -265,6 +342,28 @@ final class ProjectService
         }
 
         return $clean !== [] ? $clean : null;
+    }
+
+    public function normalizeSingleEmail(mixed $raw): ?string
+    {
+        if (!is_string($raw)) {
+            return null;
+        }
+        $email = strtolower(trim((string) preg_replace('/[\r\n]+/', '', $raw)));
+
+        return ($email !== '' && mb_strlen($email) <= 190 && filter_var($email, FILTER_VALIDATE_EMAIL) !== false)
+            ? $email
+            : null;
+    }
+
+    public function normalizeHeaderName(mixed $raw): ?string
+    {
+        if (!is_string($raw)) {
+            return null;
+        }
+        $clean = trim((string) preg_replace('/[\r\n]+/', ' ', $raw));
+
+        return $clean !== '' ? mb_substr($clean, 0, 190) : null;
     }
 
     private function normalizeOrigin(string $raw): ?string

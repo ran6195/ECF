@@ -24,6 +24,7 @@ final class MailController
         return Response::success($response, [
             'configured' => $configured,
             'from_address' => $configured ? MailerService::fromAddress() : null,
+            'from_name' => $configured ? MailerService::fromName() : null,
         ]);
     }
 

@@ -64,11 +64,18 @@ final class PrivacyLinkUrlTest extends TestCase
             $t->text('brevo_field_mapping')->nullable();
             $t->boolean('notify_enabled')->default(false);
             $t->text('notify_recipients')->nullable();
+            $t->text('notify_cc')->nullable();
+            $t->text('notify_bcc')->nullable();
+            $t->string('notify_from_name', 190)->nullable();
+            $t->string('notify_from_email', 190)->nullable();
             $t->string('notify_subject', 190)->nullable();
             $t->string('notify_reply_to_field', 100)->nullable();
             $t->text('notify_body')->nullable();
             $t->boolean('autoresponder_enabled')->default(false);
             $t->string('autoresponder_email_field', 100)->nullable();
+            $t->string('autoresponder_from_name', 190)->nullable();
+            $t->string('autoresponder_from_email', 190)->nullable();
+            $t->string('autoresponder_reply_to', 190)->nullable();
             $t->string('autoresponder_subject', 190)->nullable();
             $t->text('autoresponder_body')->nullable();
             $t->boolean('spam_alert_enabled')->default(true);

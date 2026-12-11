@@ -108,9 +108,30 @@ if (!$schema->hasTable('projects')) {
         $t->text('description')->nullable();
         $t->json('default_allowed_origins')->nullable();
         $t->json('default_notify_recipients')->nullable();
+        $t->json('default_notify_cc')->nullable();
+        $t->json('default_notify_bcc')->nullable();
+        $t->string('default_notify_from_name', 190)->nullable();
+        $t->string('default_notify_from_email', 190)->nullable();
+        $t->string('default_autoresponder_from_name', 190)->nullable();
+        $t->string('default_autoresponder_from_email', 190)->nullable();
+        $t->string('default_autoresponder_reply_to', 190)->nullable();
         $t->timestamps();
     });
     echo "Creata tabella: projects\n";
+}
+
+// --- projects.default_notify_cc/bcc/from / default_autoresponder_* (per installazioni preesistenti) ---
+if ($schema->hasTable('projects') && !$schema->hasColumn('projects', 'default_notify_cc')) {
+    $schema->table('projects', function (Blueprint $t) {
+        $t->json('default_notify_cc')->nullable()->after('default_notify_recipients');
+        $t->json('default_notify_bcc')->nullable()->after('default_notify_cc');
+        $t->string('default_notify_from_name', 190)->nullable()->after('default_notify_bcc');
+        $t->string('default_notify_from_email', 190)->nullable()->after('default_notify_from_name');
+        $t->string('default_autoresponder_from_name', 190)->nullable()->after('default_notify_from_email');
+        $t->string('default_autoresponder_from_email', 190)->nullable()->after('default_autoresponder_from_name');
+        $t->string('default_autoresponder_reply_to', 190)->nullable()->after('default_autoresponder_from_email');
+    });
+    echo "Aggiunte colonne email default (CC/BCC/From/Reply-To) a projects\n";
 }
 
 // --- forms ---
@@ -134,11 +155,18 @@ if (!$schema->hasTable('forms')) {
         $t->json('brevo_field_mapping')->nullable();
         $t->boolean('notify_enabled')->default(false);
         $t->json('notify_recipients')->nullable();
+        $t->json('notify_cc')->nullable();
+        $t->json('notify_bcc')->nullable();
+        $t->string('notify_from_name', 190)->nullable();
+        $t->string('notify_from_email', 190)->nullable();
         $t->string('notify_subject', 190)->nullable();
         $t->string('notify_reply_to_field', 100)->nullable();
         $t->text('notify_body')->nullable();
         $t->boolean('autoresponder_enabled')->default(false);
         $t->string('autoresponder_email_field', 100)->nullable();
+        $t->string('autoresponder_from_name', 190)->nullable();
+        $t->string('autoresponder_from_email', 190)->nullable();
+        $t->string('autoresponder_reply_to', 190)->nullable();
         $t->string('autoresponder_subject', 190)->nullable();
         $t->text('autoresponder_body')->nullable();
         $t->boolean('spam_alert_enabled')->default(true);
@@ -224,6 +252,20 @@ if ($schema->hasTable('forms') && !$schema->hasColumn('forms', 'notify_body')) {
         $t->text('notify_body')->nullable()->after('notify_reply_to_field');
     });
     echo "Aggiunta colonna: forms.notify_body\n";
+}
+
+// --- forms.notify_cc/bcc/from / autoresponder_from/reply_to (per installazioni preesistenti) ---
+if ($schema->hasTable('forms') && !$schema->hasColumn('forms', 'notify_cc')) {
+    $schema->table('forms', function (Blueprint $t) {
+        $t->json('notify_cc')->nullable()->after('notify_recipients');
+        $t->json('notify_bcc')->nullable()->after('notify_cc');
+        $t->string('notify_from_name', 190)->nullable()->after('notify_bcc');
+        $t->string('notify_from_email', 190)->nullable()->after('notify_from_name');
+        $t->string('autoresponder_from_name', 190)->nullable()->after('autoresponder_email_field');
+        $t->string('autoresponder_from_email', 190)->nullable()->after('autoresponder_from_name');
+        $t->string('autoresponder_reply_to', 190)->nullable()->after('autoresponder_from_email');
+    });
+    echo "Aggiunte colonne mittente/CC/BCC/Reply-To a forms\n";
 }
 
 // --- forms.spam_alert_* (per installazioni preesistenti) ---

@@ -18,6 +18,13 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property string|null $description
  * @property array<int, string>|null $default_allowed_origins
  * @property array<int, string>|null $default_notify_recipients
+ * @property array<int, string>|null $default_notify_cc
+ * @property array<int, string>|null $default_notify_bcc
+ * @property string|null $default_notify_from_name
+ * @property string|null $default_notify_from_email
+ * @property string|null $default_autoresponder_from_name
+ * @property string|null $default_autoresponder_from_email
+ * @property string|null $default_autoresponder_reply_to
  */
 class Project extends Model
 {
@@ -30,11 +37,20 @@ class Project extends Model
         'description',
         'default_allowed_origins',
         'default_notify_recipients',
+        'default_notify_cc',
+        'default_notify_bcc',
+        'default_notify_from_name',
+        'default_notify_from_email',
+        'default_autoresponder_from_name',
+        'default_autoresponder_from_email',
+        'default_autoresponder_reply_to',
     ];
 
     protected $casts = [
         'default_allowed_origins' => 'array',
         'default_notify_recipients' => 'array',
+        'default_notify_cc' => 'array',
+        'default_notify_bcc' => 'array',
     ];
 
     public function forms(): HasMany
